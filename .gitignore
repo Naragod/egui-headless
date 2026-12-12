@@ -1,0 +1,6 @@
+target/
+/.claude/
+headless-ready.json
+.hl.json
+.hl.log
+/experiments/

@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/egui-headless", "crates/egui-headless-mcp"]
+exclude = ["experiments"]
+
+[workspace.package]
+version = "0.38.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/naragod/egui-headless"
+rust-version = "1.95"
+
+# Empty for now; each crate inherits it, so an app that builds this repo by path from a
+# workspace with lints of its own gets no warning about the crates here.
+[workspace.lints]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+egui = { version = "0.38", default-features = false }
+eframe = { version = "=0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+accesskit = "0.25"

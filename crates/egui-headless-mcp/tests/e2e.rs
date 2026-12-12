@@ -1,0 +1,1104 @@
+//! Drives the MCP server over stdio, as an agent would, against a fake app.
+//!
+//! The fake app is this test binary run again with `FAKE_APP=1` (see `fake_app_main`): it
+//! writes a ready file and answers the wire with canned replies, so no GUI is needed.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use egui_headless::protocol::{
+    Envelope, ErrorKind, PROTOCOL_VERSION, READY_ENV, Ready, Reply, Request, SIZE_ENV, Target,
+};
+use serde_json::{Value, json};
+
+const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const TOKEN: &str = "secret";
+const REPLY_WAIT: Duration = Duration::from_secs(30);
+/// Runs this test binary's `fake_app_main` alone.
+const FAKE_APP_ARGS: [&str; 6] = [
+    "fake_app_main",
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "-q",
+];
+
+// ---- the fake app ----
+
+/// Runs as the fake app when started with `FAKE_APP=1`; a no-op otherwise.
+#[test]
+#[ignore = "the fake app the other tests start"]
+fn fake_app_main() {
+    if std::env::var("FAKE_APP").is_err() {
+        return;
+    }
+    let env = |name: &str| std::env::var(name).ok();
+    if env("FAKE_EXIT").is_some() {
+        eprintln!("error: could not compile `fake` due to 1 previous error");
+        std::process::exit(3);
+    }
+    if env("FAKE_PANIC").is_some() {
+        // Bytes that are not UTF-8 ahead of the panic must not hide it.
+        std::io::stderr().write_all(b"\xff\xfe\n").expect("stderr");
+        panic!("fake boom");
+    }
+    if env("FAKE_PANIC_LINE").is_some() {
+        eprintln!("thread 'worker' panicked at src/worker.rs:1:1:\nworker boom");
+    }
+    if let Some(ms) = env("FAKE_DELAY_MS").and_then(|v| v.parse().ok()) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+    // A grandchild that ignores stdin, so only a process-group kill can end it. It is never
+    // waited on: it must outlive this process for the kill tests to mean anything.
+    #[allow(clippy::zombie_processes)]
+    let grandchild = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("sleep");
+    if let Some(file) = env("FAKE_PIDS") {
+        std::fs::write(file, format!("{} {}", std::process::id(), grandchild.id())).expect("pids");
+    }
+    // A real app exits when stdin closes; FAKE_IGNORE_STDIN makes one that only a signal ends.
+    if env("FAKE_IGNORE_STDIN").is_none() {
+        std::thread::spawn(|| {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            std::process::exit(0);
+        });
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let ready = Ready {
+        egui_headless: env("FAKE_VERSION")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(PROTOCOL_VERSION),
+        addr: listener.local_addr().expect("addr").to_string(),
+        token: env("FAKE_READY_TOKEN").unwrap_or_else(|| TOKEN.into()),
+        pid: std::process::id(),
+        app: "fake".into(),
+    };
+    let path = PathBuf::from(env(READY_ENV).expect("ready env"));
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string(&ready).expect("json")).expect("write ready");
+    std::fs::rename(&tmp, &path).expect("rename ready");
+    println!("fake app listening on {}", ready.addr);
+    for stream in listener.incoming().flatten() {
+        std::thread::spawn(move || {
+            let mut writer = stream.try_clone().expect("clone");
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let reply = answer(serde_json::from_str(&line).expect("envelope"));
+                writeln!(writer, "{}", serde_json::to_string(&reply).expect("json"))
+                    .expect("write");
+            }
+        });
+    }
+}
+
+fn answer(env: Envelope) -> Reply {
+    let id = env.id;
+    if env.token != TOKEN {
+        return Reply::err(id, ErrorKind::BadToken, "wrong token");
+    }
+    let with = |text: &str, data: Value| Reply {
+        data: Some(data),
+        ..Reply::ok(id, text)
+    };
+    match &env.request {
+        Request::Info => {
+            let size = std::env::var(SIZE_ENV).unwrap_or_default();
+            let cwd = std::env::current_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            Reply::ok(
+                id,
+                format!("app fake, size {size:?}, cwd {cwd}\ncommands:\n  seed  Load sample tasks"),
+            )
+        }
+        Request::Click {
+            target: Target::Ref(r),
+            ..
+        } if r == "wgone" => Reply::err(id, ErrorKind::RefGone, "wgone is gone; same words: w2bcd"),
+        Request::Click {
+            target: Target::Ref(r),
+            ..
+        } if r == "wblock" => Reply::err(
+            id,
+            ErrorKind::UiBlocked,
+            "the app's own code has held its UI thread for 2.0 s. This request was dropped before it ran.",
+        ),
+        Request::Screenshot { path: None } => with("", json!({ "png_base64": TINY_PNG })),
+        Request::Command { name, .. } if name == "seed" => with(
+            "{\"result\":{\"tasks\":20}}\nscene 5 since 4",
+            json!({ "result": { "tasks": 20 } }),
+        ),
+        Request::Command { name, .. } => Reply::err(
+            id,
+            ErrorKind::UnknownCommand,
+            format!("no command {name}; commands: seed"),
+        ),
+        Request::Log { since } => with(
+            &format!("{since} panic: worker panicked"),
+            json!({ "records": [], "next": since + 1 }),
+        ),
+        request => Reply::ok(id, serde_json::to_string(request).expect("json")),
+    }
+}
+
+// ---- an MCP client over the server's stdio ----
+
+struct Mcp {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<String>,
+    next_id: u64,
+    /// The reply to `initialize`.
+    init: Value,
+}
+
+impl Mcp {
+    fn start() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_egui-headless-mcp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn server");
+        let stdout = child.stdout.take().expect("stdout");
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut mcp = Self {
+            stdin: child.stdin.take(),
+            child,
+            lines,
+            next_id: 0,
+            init: Value::Null,
+        };
+        let init = mcp.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}));
+        assert_eq!(init["serverInfo"]["name"], "egui-headless-mcp", "{init}");
+        mcp.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        mcp.init = init;
+        mcp
+    }
+
+    fn send(&mut self, message: Value) {
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        writeln!(stdin, "{message}").expect("write");
+        stdin.flush().expect("flush");
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let [result] = self.requests([(method, params)]);
+        result
+    }
+
+    /// Sends every request before reading any reply, so the server runs them at once.
+    fn requests<const N: usize>(&mut self, calls: [(&str, Value); N]) -> [Value; N] {
+        let first = self.next_id + 1;
+        for (method, params) in calls {
+            self.next_id += 1;
+            let id = self.next_id;
+            self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        }
+        let mut results = [const { Value::Null }; N];
+        let mut left = N;
+        while left > 0 {
+            let line = self
+                .lines
+                .recv_timeout(REPLY_WAIT)
+                .expect("a reply in time");
+            let message: Value = serde_json::from_str(&line).expect("json line");
+            let Some(i) = message["id"].as_u64().and_then(|id| id.checked_sub(first)) else {
+                continue;
+            };
+            assert!(message.get("error").is_none(), "{message}");
+            results[i as usize] = message["result"].clone();
+            left -= 1;
+        }
+        results
+    }
+
+    fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args}))
+    }
+
+    /// Closes stdin, as an agent's client does on quit, and waits for the server to exit.
+    fn quit(mut self) {
+        self.stdin.take();
+        let exited = poll_until(Duration::from_secs(10), || {
+            self.child.try_wait().expect("wait").is_some()
+        });
+        assert!(exited, "the server did not exit after stdin closed");
+    }
+}
+
+impl Drop for Mcp {
+    /// Closes stdin first so the server ends its apps even when a test fails.
+    fn drop(&mut self) {
+        self.stdin.take();
+        poll_until(Duration::from_secs(5), || {
+            !matches!(self.child.try_wait(), Ok(None))
+        });
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn text(result: &Value) -> String {
+    result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_error(result: &Value) -> bool {
+    result["isError"] == true
+}
+
+/// Asserts the call failed with text starting `prefix`, and hands back the text.
+fn assert_fails(result: &Value, prefix: &str) -> String {
+    let body = text(result);
+    assert!(is_error(result) && body.starts_with(prefix), "{result}");
+    body
+}
+
+/// Polls every 20 ms until `done` holds or `limit` passes; says whether it held.
+fn poll_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// Start arguments for the fake app with these extra env vars.
+fn fake(env: Value) -> Value {
+    let mut vars = json!({"FAKE_APP": "1"});
+    vars.as_object_mut()
+        .expect("object")
+        .extend(env.as_object().expect("object").clone());
+    json!({
+        "app": "fake",
+        "command": std::env::current_exe().expect("exe").display().to_string(),
+        "args": FAKE_APP_ARGS,
+        "env": vars,
+        "wait_s": 20
+    })
+}
+
+fn pid_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Asserts an app and the child it started both end soon after `cause`.
+fn assert_gone((app, grandchild): (i32, i32), cause: &str) {
+    let gone = |pid| poll_until(Duration::from_secs(3), || !pid_alive(pid));
+    assert!(gone(app), "the app outlived {cause}");
+    assert!(gone(grandchild), "the app's child outlived {cause}");
+}
+
+fn read_pids(file: &std::path::Path) -> (i32, i32) {
+    let text = std::fs::read_to_string(file).expect("pids file");
+    let mut parts = text
+        .split_whitespace()
+        .map(|p| p.parse::<i32>().expect("pid"));
+    (
+        parts.next().expect("app pid"),
+        parts.next().expect("grandchild pid"),
+    )
+}
+
+const TOOLS: [&str; 21] = [
+    "app_start",
+    "app_attach",
+    "app_stop",
+    "app_list",
+    "app_log",
+    "app_commands",
+    "app_command",
+    "ui_scene",
+    "ui_find",
+    "ui_screenshot",
+    "ui_click",
+    "ui_hover",
+    "ui_type_text",
+    "ui_press_key",
+    "ui_scroll",
+    "ui_drag",
+    "ui_resize",
+    "ui_wait_for",
+    "ui_drop_files",
+    "ui_set_clipboard",
+    "ui_batch",
+];
+
+// ---- the tests ----
+
+#[test]
+fn lists_every_tool_with_a_schema_and_an_example() {
+    let mut mcp = Mcp::start();
+    let list = mcp.request("tools/list", json!({}));
+    let tools = list["tools"].as_array().expect("tools");
+    // Agents read this list and the instructions every session.
+    let size = list.to_string().len();
+    assert!(size < 8_000, "tools/list is {size} bytes");
+    let instructions = mcp.init["instructions"].as_str().expect("instructions");
+    assert!(instructions.len() < 1_000, "{instructions}");
+    for waste in [
+        r#""default":null"#,
+        r#""null""#,
+        r#""oneOf""#,
+        r#""format":""#,
+    ] {
+        assert!(
+            !list.to_string().contains(waste),
+            "tools/list holds {waste}"
+        );
+    }
+    let mut names: Vec<&str> = tools
+        .iter()
+        .map(|t| t["name"].as_str().expect("name"))
+        .collect();
+    names.sort();
+    let mut want = TOOLS.to_vec();
+    want.sort();
+    assert_eq!(names, want);
+    for tool in tools {
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        let description = tool["description"].as_str().expect("description");
+        assert!(
+            description.contains("Example:"),
+            "{}: {description}",
+            tool["name"]
+        );
+    }
+    let scene = tools
+        .iter()
+        .find(|t| t["name"] == "ui_scene")
+        .expect("ui_scene");
+    assert!(
+        scene["inputSchema"]["properties"].get("format").is_some(),
+        "{scene}"
+    );
+    let click = tools
+        .iter()
+        .find(|t| t["name"] == "ui_click")
+        .expect("ui_click");
+    for field in [
+        "ref",
+        "x",
+        "y",
+        "observe",
+        "max_ms",
+        "app",
+        "button",
+        "modifiers",
+    ] {
+        assert!(
+            click["inputSchema"]["properties"].get(field).is_some(),
+            "ui_click lacks {field}: {click}"
+        );
+    }
+}
+
+#[test]
+fn drives_the_fake_app_through_the_tools() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+
+    let mut args =
+        fake(json!({"FAKE_PIDS": pids_file.display().to_string(), "FAKE_IGNORE_STDIN": "1"}));
+    args["size"] = json!([800, 600]);
+    args["cwd"] = json!(dir.path().display().to_string());
+    let started = mcp.call("app_start", args);
+    let started_text = text(&started);
+    let cwd = dir.path().canonicalize().expect("dir");
+    assert!(started_text.contains(r#"size "800x600""#), "{started_text}");
+    assert!(
+        started_text.contains(&format!("cwd {}", cwd.display())),
+        "{started_text}"
+    );
+    assert!(
+        !is_error(&started) && started_text.starts_with("ready: fake"),
+        "{started_text}"
+    );
+    assert!(
+        started_text.contains("seed  Load sample tasks"),
+        "{started_text}"
+    );
+    let pids = read_pids(&pids_file);
+
+    let scene = text(&mcp.call("ui_scene", json!({"min_severity": "warn"})));
+    assert!(
+        scene.contains(r#""op":"scene""#) && scene.contains(r#""min_severity":"warn""#),
+        "{scene}"
+    );
+
+    let click = text(&mcp.call(
+        "ui_click",
+        json!({"ref": "w3f9a", "observe": "scene", "app": "fake"}),
+    ));
+    assert!(
+        click.contains(r#""op":"click""#)
+            && click.contains(r#""ref":"w3f9a""#)
+            && click.contains(r#""observe":"scene""#),
+        "{click}"
+    );
+
+    let at_point = text(&mcp.call("ui_click", json!({"x": 10, "y": 20})));
+    assert!(
+        at_point.contains(r#""point":[10.0,20.0]"#) && at_point.contains(r#""observe":"diff""#),
+        "{at_point}"
+    );
+
+    assert_fails(
+        &mcp.call("ui_click", json!({"ref": "wgone"})),
+        "ref_gone: wgone is gone; same words: w2bcd",
+    );
+    let blocked = assert_fails(
+        &mcp.call("ui_click", json!({"ref": "wblock"})),
+        "ui_blocked: the app's own code",
+    );
+    assert!(
+        !blocked.contains("retry") && !blocked.contains("read again"),
+        "{blocked}"
+    );
+    mcp.call("app_log", json!({}));
+    let list = text(&mcp.call("app_list", json!({})));
+    assert!(
+        list.contains("blocked"),
+        "a log read must keep the mark: {list}"
+    );
+
+    let shot = mcp.call("ui_screenshot", json!({}));
+    assert_eq!(shot["content"][0]["type"], "image", "{shot}");
+    assert_eq!(shot["content"][0]["data"], TINY_PNG);
+
+    let seeded = text(&mcp.call(
+        "app_command",
+        json!({"name": "seed", "args": {"tasks": 20}}),
+    ));
+    assert_eq!(
+        seeded.matches(r#"{"result":{"tasks":20}}"#).count(),
+        1,
+        "{seeded}"
+    );
+    assert_fails(
+        &mcp.call("app_command", json!({"name": "nope"})),
+        "unknown_command:",
+    );
+
+    let batch = text(&mcp.call(
+        "ui_batch",
+        json!({"steps": [
+            {"tool": "ui_type_text", "ref": "w1", "text": "Milk"},
+            {"tool": "ui_press_key", "key": "Enter"}
+        ]}),
+    ));
+    assert!(
+        batch.contains(r#""op":"press_key""#) && batch.contains(r#""observe":"diff""#),
+        "{batch}"
+    );
+    let stopped_batch = mcp.call("ui_batch", json!({"steps": [{"tool": "ui_click", "ref": "wgone"}, {"tool": "ui_press_key", "key": "Enter"}]}));
+    assert_fails(&stopped_batch, "ref_gone: step 1 of 2");
+
+    for (tool, args, op) in [
+        ("ui_find", json!({"text": "Save"}), "find"),
+        ("ui_hover", json!({"ref": "w1"}), "hover"),
+        ("ui_scroll", json!({"ref": "w1", "dy": -120}), "scroll"),
+        ("ui_drag", json!({"from": "w1", "to": [5, 6]}), "drag"),
+        ("ui_resize", json!({"width": 800, "height": 600}), "resize"),
+        ("ui_wait_for", json!({"text": "Saved"}), "wait_for"),
+        (
+            "ui_drop_files",
+            json!({"paths": ["/tmp/a.csv"]}),
+            "drop_files",
+        ),
+        ("ui_set_clipboard", json!({"text": "hi"}), "set_clipboard"),
+    ] {
+        let reply = text(&mcp.call(tool, args));
+        assert!(
+            reply.contains(&format!(r#""op":"{op}""#)),
+            "{tool}: {reply}"
+        );
+    }
+
+    let log = text(&mcp.call("app_log", json!({})));
+    assert!(
+        log.contains("fake app listening on 127.0.0.1:")
+            && log.contains("0 panic: worker panicked"),
+        "{log}"
+    );
+    assert_fails(
+        &mcp.call("ui_click", json!({"ref": "w1", "x": 1, "y": 2})),
+        "bad_args:",
+    );
+    assert_fails(
+        &mcp.call("ui_click", json!({"ref": "w1", "buton": "secondary"})),
+        "bad_args: ui_click takes no buton",
+    );
+
+    let stopped = mcp.call("app_stop", json!({}));
+    assert!(text(&stopped).starts_with("stopped fake"), "{stopped}");
+    assert_gone(pids, "app_stop");
+    let list = text(&mcp.call("app_list", json!({})));
+    assert!(list.contains("fake  exited (stopped)"), "{list}");
+    assert_fails(&mcp.call("ui_scene", json!({})), "exited:");
+}
+
+#[test]
+fn says_building_while_the_ready_file_is_late_then_ready() {
+    let mut mcp = Mcp::start();
+    let mut args = fake(json!({"FAKE_DELAY_MS": "1500"}));
+    args["wait_s"] = json!(0);
+    let first = text(&mcp.call("app_start", args.clone()));
+    assert!(first.starts_with("building: fake"), "{first}");
+    assert!(text(&mcp.call("app_list", json!({}))).contains("fake  building"));
+    assert_fails(&mcp.call("ui_scene", json!({})), "building:");
+    args["wait_s"] = json!(20);
+    let second = text(&mcp.call("app_start", args));
+    assert!(second.starts_with("ready: fake"), "{second}");
+}
+
+#[test]
+fn an_app_that_exits_before_ready_returns_its_log_tail() {
+    let mut mcp = Mcp::start();
+    let body = assert_fails(
+        &mcp.call("app_start", fake(json!({"FAKE_EXIT": "1"}))),
+        "exited: fake exited (exit code 3)",
+    );
+    assert!(body.contains("could not compile `fake`"), "{body}");
+}
+
+#[test]
+fn an_app_that_panics_shows_the_panic() {
+    let mut mcp = Mcp::start();
+    let body = assert_fails(
+        &mcp.call("app_start", fake(json!({"FAKE_PANIC": "1"}))),
+        "panicked: fake panicked",
+    );
+    assert!(body.contains("fake boom"), "{body}");
+    let list = text(&mcp.call("app_list", json!({})));
+    assert!(
+        list.contains("fake  panicked:") && list.contains("fake boom"),
+        "{list}"
+    );
+}
+
+#[test]
+fn a_stopped_app_reads_stopped_despite_an_old_panic_line() {
+    let mut mcp = Mcp::start();
+    let started = text(&mcp.call("app_start", fake(json!({"FAKE_PANIC_LINE": "1"}))));
+    assert!(started.starts_with("ready: fake"), "{started}");
+    mcp.call("app_stop", json!({}));
+    let list = text(&mcp.call("app_list", json!({})));
+    assert!(list.contains("fake  exited (stopped)"), "{list}");
+}
+
+#[test]
+fn a_wrong_token_comes_back_as_bad_token() {
+    let mut mcp = Mcp::start();
+    assert_fails(
+        &mcp.call("app_start", fake(json!({"FAKE_READY_TOKEN": "wrong"}))),
+        "bad_token: wrong token",
+    );
+}
+
+#[test]
+fn refuses_an_app_on_another_wire_version() {
+    let mut mcp = Mcp::start();
+    let result = mcp.call("app_start", fake(json!({"FAKE_VERSION": "99"})));
+    let body = text(&result);
+    assert!(
+        is_error(&result) && body.contains("refused: the app speaks wire version 99"),
+        "{body}"
+    );
+}
+
+#[test]
+fn attaches_to_a_running_app_and_lets_it_go() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ready_file = dir.path().join("ready.json");
+    let mut app = Command::new(std::env::current_exe().expect("exe"))
+        .args(FAKE_APP_ARGS)
+        .env("FAKE_APP", "1")
+        .env(READY_ENV, &ready_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("spawn app");
+    poll_until(Duration::from_secs(20), || ready_file.exists());
+    let mut mcp = Mcp::start();
+    let attached = text(&mcp.call(
+        "app_attach",
+        json!({"ready_file": ready_file.display().to_string()}),
+    ));
+    assert!(attached.starts_with("ready: fake"), "{attached}");
+    assert!(text(&mcp.call("ui_find", json!({"text": "Add"}))).contains(r#""op":"find""#));
+    let stopped = text(&mcp.call("app_stop", json!({})));
+    assert!(stopped.starts_with("detached from fake"), "{stopped}");
+    assert!(
+        app.try_wait().expect("wait").is_none(),
+        "an attached app must keep running"
+    );
+    drop(app.stdin.take());
+    let _ = app.wait();
+}
+
+/// The pid in a "ready: name (pid N)" reply.
+fn ready_pid(result: &Value) -> i32 {
+    let body = text(result);
+    let pid = body
+        .split("(pid ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .unwrap_or_else(|| panic!("no pid in {body}"));
+    pid.parse().expect("pid")
+}
+
+fn assert_pid_gone(pid: i32, cause: &str) {
+    let gone = poll_until(Duration::from_secs(3), || !pid_alive(pid));
+    assert!(gone, "app {pid} outlived {cause}");
+}
+
+#[test]
+fn an_attach_that_takes_a_name_ends_the_app_that_had_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let ready_file = dir.path().join("ready.json");
+    let mut other = Command::new(std::env::current_exe().expect("exe"))
+        .args(FAKE_APP_ARGS)
+        .env("FAKE_APP", "1")
+        .env(READY_ENV, &ready_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("spawn app");
+    poll_until(Duration::from_secs(20), || ready_file.exists());
+    let mut mcp = Mcp::start();
+    mcp.call(
+        "app_start",
+        fake(json!({"FAKE_PIDS": pids_file.display().to_string(), "FAKE_IGNORE_STDIN": "1"})),
+    );
+    let pids = read_pids(&pids_file);
+    let attached = text(&mcp.call(
+        "app_attach",
+        json!({"app": "fake", "ready_file": ready_file.display().to_string()}),
+    ));
+    assert!(attached.starts_with("ready: fake"), "{attached}");
+    assert_gone(pids, "an attach that took its name");
+    mcp.quit();
+    drop(other.stdin.take());
+    let _ = other.wait();
+}
+
+#[test]
+fn two_starts_at_once_leave_no_app_behind() {
+    let mut mcp = Mcp::start();
+    let args = fake(json!({"FAKE_IGNORE_STDIN": "1"}));
+    let [first, second] = mcp.requests([
+        (
+            "tools/call",
+            json!({"name": "app_start", "arguments": args.clone()}),
+        ),
+        (
+            "tools/call",
+            json!({"name": "app_start", "arguments": args}),
+        ),
+    ]);
+    let pids = [ready_pid(&first), ready_pid(&second)];
+    mcp.quit();
+    for pid in pids {
+        assert_pid_gone(pid, "the server");
+    }
+}
+
+#[test]
+fn a_derived_name_never_replaces_another_running_app() {
+    let mut mcp = Mcp::start();
+    let unnamed = |env: Value| {
+        let mut args = fake(env);
+        args.as_object_mut().expect("object").remove("app");
+        args
+    };
+    let first = mcp.call("app_start", unnamed(json!({"FAKE_ONE": "1"})));
+    assert!(text(&first).starts_with("ready: "), "{first}");
+    assert_fails(
+        &mcp.call("app_start", unnamed(json!({"FAKE_TWO": "1"}))),
+        "name_taken:",
+    );
+    assert!(!is_error(&mcp.call("ui_find", json!({"text": "x"}))));
+}
+
+#[test]
+fn the_default_app_is_the_last_one_running() {
+    let mut mcp = Mcp::start();
+    let mut one = fake(json!({}));
+    one["app"] = json!("one");
+    let mut two = fake(json!({}));
+    two["app"] = json!("two");
+    mcp.call("app_start", one);
+    mcp.call("app_start", two);
+    mcp.call("app_stop", json!({"app": "two"}));
+    let list = text(&mcp.call("app_list", json!({})));
+    assert!(list.contains("* one  ready"), "{list}");
+    let found = mcp.call("ui_find", json!({"text": "x"}));
+    assert!(!is_error(&found), "{found}");
+}
+
+#[test]
+fn quitting_the_server_kills_its_apps() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+    let started = text(&mcp.call(
+        "app_start",
+        fake(json!({"FAKE_PIDS": pids_file.display().to_string()})),
+    ));
+    assert!(started.starts_with("ready: fake"), "{started}");
+    let pids = read_pids(&pids_file);
+    mcp.quit();
+    assert_gone(pids, "the server");
+}
+
+#[test]
+fn a_signal_to_the_server_kills_its_apps() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+    mcp.call(
+        "app_start",
+        fake(json!({"FAKE_PIDS": pids_file.display().to_string(), "FAKE_IGNORE_STDIN": "1"})),
+    );
+    let pids = read_pids(&pids_file);
+    let logs = log_folder(&text(&mcp.call("app_list", json!({}))));
+    // SAFETY: plain integers; the pid is our own child.
+    unsafe { libc::kill(mcp.child.id() as i32, libc::SIGTERM) };
+    assert_gone(pids, "the server");
+    // stdin stays open: the server must exit on the signal alone.
+    let exited = poll_until(Duration::from_secs(3), || {
+        mcp.child.try_wait().expect("wait").is_some()
+    });
+    assert!(exited, "the server outlived a signal with stdin open");
+    assert!(!logs.exists(), "{} outlived the server", logs.display());
+}
+
+/// The log folder an `app_list` line names.
+fn log_folder(list: &str) -> PathBuf {
+    let path = list
+        .split("logs ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no logs in {list}"));
+    PathBuf::from(path.trim())
+}
+
+/// Start time and per-call overhead against the fake app. Prints the numbers.
+#[test]
+fn start_and_call_overhead_stay_small() {
+    // The first run of a freshly linked binary pays a one-time code signature check on macOS
+    // (about 190 ms here), which an installed server pays once, not per start.
+    Mcp::start().quit();
+    let begin = Instant::now();
+    let mut mcp = Mcp::start();
+    let start = begin.elapsed();
+    mcp.call("app_start", fake(json!({})));
+    let mut times: Vec<Duration> = (0..200)
+        .map(|_| {
+            let t = Instant::now();
+            mcp.call("ui_click", json!({"ref": "w1"}));
+            t.elapsed()
+        })
+        .collect();
+    times.sort();
+    let (p50, p95) = (times[100], times[190]);
+    eprintln!(
+        "server start to initialize reply: {start:?}; ui_click round trip p50 {p50:?}, p95 {p95:?}"
+    );
+    // The start budget; a debug build starts in about 10 ms, so this holds for both builds.
+    assert!(start < Duration::from_millis(200), "start took {start:?}");
+    assert!(p95 < Duration::from_millis(100), "p95 {p95:?}");
+}
+
+/// The ref a scene gives `what`, like `button "Help"`.
+fn ref_of(scene: &str, what: &str) -> String {
+    let at = scene
+        .find(&format!(":{what}"))
+        .unwrap_or_else(|| panic!("no {what} in {scene}"));
+    let before = &scene[..at];
+    before[before.rfind([' ', '\n']).map_or(0, |i| i + 1)..].to_owned()
+}
+
+/// The number after "keys seen: " in a read.
+fn keys_seen(read: &str) -> u64 {
+    let rest = read.split("keys seen: ").nth(1).expect("keys seen");
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().expect("count")
+}
+
+/// Every tool against the real demo app:
+/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored demo`.
+#[test]
+#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+fn drives_the_demo_app() {
+    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().expect("dir");
+    let mut mcp = Mcp::start();
+    let ok = |result: Value| {
+        assert!(!is_error(&result), "{result}");
+        text(&result)
+    };
+
+    let started = ok(mcp.call("app_start", json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "wait_s": 600})));
+    assert!(
+        started.starts_with("ready: demo") && started.contains("command seed"),
+        "{started}"
+    );
+    assert!(ok(mcp.call("app_commands", json!({}))).contains("command clear"));
+    let scene = ok(mcp.call("ui_scene", json!({})));
+    assert!(scene.contains(r#"label "0 open""#), "{scene}");
+    let field = ref_of(&scene, r#"textinput "New task""#);
+    let help = ref_of(&scene, r#"button "Help""#);
+    let open_file = ref_of(&scene, r#"button "Open file…""#);
+    assert!(ok(mcp.call("ui_find", json!({"text": "new task"}))).contains(&field));
+    let table = ok(mcp.call("ui_scene", json!({"format": "table", "root": field})));
+    assert!(table.contains(&field), "{table}");
+
+    // A batch's diff covers every step, not the last alone.
+    let batch = ok(mcp.call(
+        "ui_batch",
+        json!({"steps": [
+            {"tool": "ui_type_text", "ref": field, "text": "Milk"},
+            {"tool": "ui_press_key", "key": "Enter"},
+            {"tool": "ui_click", "ref": help}
+        ]}),
+    ));
+    for want in [r#"label "Milk""#, r#"label "1 open""#, r#"window "Help""#] {
+        assert!(batch.contains(want), "the batch diff lacks {want}: {batch}");
+    }
+
+    // A Tab walk in one batch names each stop before the last; the diff names the last.
+    let tab = json!({"tool": "ui_press_key", "key": "Tab"});
+    let walk = ok(mcp.call("ui_batch", json!({"steps": [tab, tab, tab]})));
+    assert!(
+        walk.starts_with("step 1 focus w") && walk.contains("\nstep 2 focus w"),
+        "{walk}"
+    );
+    assert!(!walk.contains("step 3 focus"), "{walk}");
+
+    // A command's result and an error's kind each show once.
+    let seeded = ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 2}})));
+    assert_eq!(
+        seeded.matches(r#"{"result":{"tasks":3}}"#).count(),
+        1,
+        "{seeded}"
+    );
+    let scene = ok(mcp.call("ui_scene", json!({})));
+    let delete = ref_of(&scene, r#"button "Delete""#);
+    assert!(ok(mcp.call("ui_click", json!({"ref": delete}))).contains(r#"label "2 open""#));
+    let gone = assert_fails(&mcp.call("ui_click", json!({"ref": delete})), "ref_gone: ");
+    assert_eq!(gone.matches("ref_gone").count(), 1, "{gone}");
+
+    ok(mcp.call("ui_hover", json!({"ref": help})));
+    ok(mcp.call("ui_scroll", json!({"x": 100, "y": 100, "dy": -120})));
+    ok(mcp.call("ui_drag", json!({"from": [400, 400], "to": [420, 420]})));
+    ok(mcp.call("ui_set_clipboard", json!({"text": "hi"})));
+    assert!(ok(mcp.call("ui_wait_for", json!({"text": "Tasks"}))).contains("Tasks"));
+    let file = dir.path().join("groceries.csv");
+    std::fs::write(&file, "milk\n").expect("file");
+    let dropped = ok(mcp.call(
+        "ui_drop_files",
+        json!({"paths": [file.display().to_string()]}),
+    ));
+    assert!(dropped.contains("groceries.csv"), "{dropped}");
+    assert_fails(
+        &mcp.call("ui_resize", json!({"width": 0, "height": 600})),
+        "bad_request:",
+    );
+    ok(mcp.call("ui_resize", json!({"width": 900, "height": 700})));
+    let shot = mcp.call("ui_screenshot", json!({}));
+    assert_eq!(shot["content"][1]["type"], "image", "{shot}");
+    assert!(text(&shot).starts_with("900x700 px PNG"), "{shot}");
+    let saved = dir.path().join("shot.png");
+    ok(mcp.call(
+        "ui_screenshot",
+        json!({"path": saved.display().to_string()}),
+    ));
+    assert!(saved.exists());
+
+    // Attach to the same app by its ready file, then let it go.
+    let list = ok(mcp.call("app_list", json!({})));
+    let ready_file = log_folder(&list).join("ready.json");
+    let attached = ok(mcp.call(
+        "app_attach",
+        json!({"app": "again", "ready_file": ready_file.display().to_string()}),
+    ));
+    assert!(attached.starts_with("ready: again"), "{attached}");
+    assert!(ok(mcp.call("app_stop", json!({"app": "again"}))).starts_with("detached from again"));
+
+    // An action held by a long task runs once: no reply invites a resend, and a key pressed
+    // during the hold is seen at most once.
+    let before = keys_seen(&ok(mcp.call("ui_find", json!({"text": "keys seen"}))));
+    let held = mcp.call("ui_click", json!({"app": "demo", "ref": open_file}));
+    let held_text = text(&held);
+    assert!(!held_text.contains("retry"), "{held_text}");
+    if held_text.starts_with("ui_blocked:") {
+        assert!(held_text.contains("Do not send it again"), "{held_text}");
+        ok(mcp.call("app_log", json!({})));
+        assert!(ok(mcp.call("app_list", json!({}))).contains("blocked"));
+    }
+    let pressed = text(&mcp.call("ui_press_key", json!({"key": "A"})));
+    assert!(!pressed.contains("retry"), "{pressed}");
+    std::thread::sleep(Duration::from_secs(5));
+    let after = keys_seen(&ok(mcp.call("ui_find", json!({"text": "keys seen"}))));
+    assert!(
+        after <= before + 1,
+        "keys seen went from {before} to {after}"
+    );
+
+    let log = ok(mcp.call("app_log", json!({"stream": "app"})));
+    assert!(log.contains("app records:"), "{log}");
+    assert!(ok(mcp.call("app_stop", json!({}))).starts_with("stopped demo"));
+}
+
+/// The demo walk for [`measures_reply_sizes`]: a seeded list, then the steps an agent takes
+/// most, with two that swap most of the page (clear, then seed again).
+fn demo_walk() -> Value {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    json!({
+        "start": {"command": "cargo", "args": ["run", "--example", "demo"],
+                  "cwd": root.display().to_string(), "size": [640, 480], "wait_s": 600},
+        "steps": [
+            {"name": "seed 20", "tool": "app_command", "args": {"name": "seed", "args": {"n": 20}}},
+            {"name": "hover Help", "tool": "ui_hover", "on": r#"button "Help""#},
+            {"name": "open Help", "tool": "ui_click", "on": r#"button "Help""#},
+            {"name": "close Help", "tool": "ui_click", "on": r#"button "Close""#},
+            {"name": "tick a task", "tool": "ui_click", "on": r#"checkbox """#},
+            {"name": "Tab", "tool": "ui_press_key", "args": {"key": "Tab"}},
+            {"name": "Tab walk", "tool": "ui_batch", "args": {"steps": [
+                {"tool": "ui_press_key", "key": "Tab"}, {"tool": "ui_press_key", "key": "Tab"},
+                {"tool": "ui_press_key", "key": "Tab"}]}},
+            {"name": "scroll list", "tool": "ui_scroll", "on": r#"button "Delete""#, "args": {"dy": -300}},
+            {"name": "add a task", "tool": "ui_batch", "args": {"steps": [
+                {"tool": "ui_type_text", "ref": "{New task}", "text": "Buy milk"},
+                {"tool": "ui_press_key", "key": "Enter"}]}},
+            {"name": "clear", "tool": "app_command", "args": {"name": "clear"}},
+            {"name": "seed 20 again", "tool": "app_command", "args": {"name": "seed", "args": {"n": 20}}},
+            {"name": "resize", "tool": "ui_resize", "args": {"width": 900, "height": 700}}
+        ]
+    })
+}
+
+/// A step's arguments with `{words}` refs filled from `scene`, and `ref` from its `on`.
+fn step_args(step: &Value, scene: &str) -> Value {
+    let fill = |text: &str| match text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
+        Some(words) => ref_of(scene, &format!(r#"textinput "{words}""#)),
+        None => text.to_owned(),
+    };
+    let mut args = step.get("args").cloned().unwrap_or_else(|| json!({}));
+    let steps = args.get_mut("steps").and_then(Value::as_array_mut);
+    for inner in steps.into_iter().flatten() {
+        if let Some(r) = inner["ref"].as_str() {
+            inner["ref"] = json!(fill(r));
+        }
+    }
+    if let Some(what) = step["on"].as_str() {
+        args["ref"] = json!(ref_of(scene, what));
+    }
+    args
+}
+
+/// Words a reply holds when its action swapped most of the page.
+const PAGE_SWAP: &str = "most of the page changed";
+
+fn median(mut v: Vec<usize>) -> usize {
+    v.sort_unstable();
+    v.get(v.len() / 2).copied().unwrap_or(0)
+}
+
+/// What each read costs an agent, in chars (tokens estimated as chars / 4): the tool list and
+/// instructions it reads at setup, a whole scene, an action's reply, and a reply to an action
+/// that swapped most of the page. Each step's reply is followed by one whole scene, which
+/// also serves the next step's refs.
+/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored measures --nocapture`;
+/// `EGUI_HEADLESS_WALK=walk.json` walks another app with the same shape as [`demo_walk`].
+#[test]
+#[ignore = "a measurement; needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+fn measures_reply_sizes() {
+    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
+        return;
+    }
+    let walk = match std::env::var("EGUI_HEADLESS_WALK") {
+        Ok(path) => {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("walk")).expect("json")
+        }
+        Err(_) => demo_walk(),
+    };
+    let mut mcp = Mcp::start();
+    let tools = mcp.request("tools/list", json!({})).to_string().len();
+    let init = mcp.init["instructions"].as_str().unwrap_or("").len();
+    let ok = |result: Value| {
+        assert!(!is_error(&result), "{result}");
+        text(&result)
+    };
+    ok(mcp.call("app_start", walk["start"].clone()));
+    let mut scene = ok(mcp.call("ui_scene", json!({})));
+    let (mut scenes, mut replies, mut swaps) = (vec![scene.len()], Vec::new(), Vec::new());
+    println!("step\ttool\treply\tscene\tswap\tlines");
+    for step in walk["steps"].as_array().expect("steps") {
+        let tool = step["tool"].as_str().expect("tool");
+        let reply = ok(mcp.call(tool, step_args(step, &scene)));
+        if std::env::var("EGUI_HEADLESS_SHOW").is_ok() {
+            println!("{reply}");
+        }
+        scene = ok(mcp.call("ui_scene", json!({})));
+        let swap = reply.contains(PAGE_SWAP) || reply.len() > scene.len();
+        let count = |mark: &str| reply.lines().filter(|l| l.starts_with(mark)).count();
+        println!(
+            "{}\t{tool}\t{}\t{}\t{swap}\t+{} -{} ~{}",
+            step["name"],
+            reply.len(),
+            scene.len(),
+            count("+ "),
+            count("- "),
+            count("~ ")
+        );
+        scenes.push(scene.len());
+        match swap {
+            true => swaps.push(reply.len()),
+            false => replies.push(reply.len()),
+        }
+    }
+    ok(mcp.call("app_stop", json!({})));
+    let swap_total: usize = swaps.iter().sum();
+    println!(
+        "tools/list {tools} chars (~{} tokens); instructions {init} chars\n\
+         scene median {} chars over {}; reply median {} over {}; page swap total {swap_total} over {} (median {})",
+        tools / 4,
+        median(scenes.clone()),
+        scenes.len(),
+        median(replies.clone()),
+        replies.len(),
+        swaps.len(),
+        median(swaps.clone())
+    );
+}

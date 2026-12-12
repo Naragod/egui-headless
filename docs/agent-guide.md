@@ -1,0 +1,284 @@
+# Testing an egui app with egui-headless: a guide for agents
+
+This guide is for an AI agent that tests a change to an egui or eframe app. It assumes the `egui-headless` MCP tools are set up. See the [README](../README.md) for setup.
+
+## The loop
+
+1. **Start.** `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. Give a size, so the layout is the same each run. If it returns `building`, call it again with the same arguments.
+2. **Set up.** `app_commands` lists what the app offers, like `seed`. Use them to load data quickly instead of clicking it in.
+3. **Read.** `ui_scene` once, to learn the refs. After that, `ui_find {"text": "..."}` reads just the rows you care about.
+4. **Act.** `ui_click`, `ui_type_text`, `ui_press_key`, and the rest. Each one returns a diff: what changed since your last read. Put steps that go together in one `ui_batch`.
+5. **Check the diff.** Did the thing you expected show up? Did anything else change?
+6. **Check the flags.** A line that starts with `! new` is a fault this step caused.
+7. **Wait when the app is slow.** After a click that starts work, `ui_wait_for {"text": "Saved", "max_ms": 5000}`. Add `"role": "label"` or a `"region"` when the same words may show elsewhere, like in a side bar.
+8. **Take a picture when the text cannot answer.** A wrong color, a chart's bars, an icon, or a last proof. `ui_screenshot`. Never take one to read words; the scene gives them.
+9. **Stop.** `app_stop`.
+
+## A worked example on the demo
+
+The demo is a to-do app in this repo. Start it from the repo root:
+
+```
+app_start {"command": "cargo", "args": ["run", "--example", "demo"], "size": [640, 480]}
+```
+
+```
+ready: demo (pid 71418) at 127.0.0.1:62410
+demo · protocol 1
+command seed: Add n sample tasks (default 5); every fourth is done
+command clear: Remove every task
+
+Next: ui_scene to read the screen.
+```
+
+Find the form:
+
+```
+ui_find {"text": "New task"}
+```
+
+```
+scene 1 · 640x480 @1x · settled · frame 0.6 ms
+y33 | label "New task" @8-61 | wbmdcxp:textinput "New task" @69-309 | wn276f9:checkbox "Urgent"(off) @317-376 | wydsvm7:combobox "List" ="Home" @384-484 | label "List" @492-512 | w5ri568:button "Add"(disabled) @520-559
+```
+
+Add two tasks in one call. `ui_batch` runs the steps in order and returns one reply for all of them:
+
+```
+ui_batch {"steps": [
+  {"tool": "ui_type_text", "ref": "wbmdcxp", "text": "Buy milk"}, {"tool": "ui_press_key", "key": "Enter"},
+  {"tool": "ui_type_text", "ref": "wbmdcxp", "text": "Pay rent"}, {"tool": "ui_press_key", "key": "Enter"}]}
+```
+
+```
+step 2 focus none
+scene 5 since 0 · settled
+most of the page changed: 27 new
+cursor Text (was Default)
+focus none
+first new or changed rows:
+y8 | label "Tasks" @8-51 | wkrwas4:button "Help" @59-102 | wvrzrsz:button "Open file…" @110-192
+y33 | label "New task" @8-61 | wbmdcxp:textinput "New task" @69-309 | wn276f9:checkbox "Urgent"(off) @317-376 | wydsvm7:combobox "List" ="Home" @384-484 | label "List" @492-512 …
+y57 | label "2 open" @8-48
+flags:
+! new error LOW_CONTRAST "v0.1 · offline · Sam Torres" 1.5:1, floor 4.5
+! new error UNLABELLED clickable w78xji6 checkbox @8,86 has no name or words
+! new error UNLABELLED clickable w6hjbgw checkbox @8,110 has no name or words
+For the rows, read ui_scene; narrow it with root or region, or use ui_find.
+```
+
+`step 2 focus none` says where focus went after the first Enter. The diff says `since 0`: `ui_find` does not count as a read for diffs, so every widget on screen is new. A list of all 27 would run longer than the whole scene, so the reply sums it up. The count says `2 open`. Read `ui_scene` once first to keep diffs short and whole.
+
+Find the new row:
+
+```
+ui_find {"text": "Buy milk"}
+```
+
+```
+scene 6 · 640x480 @1x · settled · cursor Text · frame 1.4 ms
+y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @93-128 | w33gpkw:button "Delete" @136-190
+```
+
+Then tick "Buy milk" as done:
+
+```
+ui_click {"ref": "w78xji6"}
+```
+
+```
+scene 7 since 5 · settled
+~ w78xji6 checkbox "" @8,86,20,20 on  (was "" off)
+cursor Default (was Text)
+```
+
+The box turned on, and no other widget changed. The count still says `2 open`, but only one task is open. **That is a bug.** No flag catches it; a wrong number looks fine to the flags. You catch it by knowing what the count should be.
+
+Now read the flags:
+
+```
+ui_scene {"min_severity": "warn"}
+```
+
+```
+...
+y57 | label "2 open" @8-48
+y86 | w78xji6:checkbox ""(on) @8-28 | label "Buy milk" @36-85 | label "Home" @93-128 | w33gpkw:button "Delete" @136-190
+y110 | w6hjbgw:checkbox ""(off) @8-28 | label "Pay rent" @36-84 | label "Home" @92-127 | wnfy5f5:button "Delete" @135-190
+...
+flags:
+! error LOW_CONTRAST "v0.1 · offline · Sam Torres" 1.5:1, floor 4.5
+! error UNLABELLED clickable w78xji6 checkbox @8,86 has no name or words
+! error UNLABELLED clickable w6hjbgw checkbox @8,110 has no name or words
+```
+
+Two more faults: the footer is too faint, and the task boxes have no names. A long task name adds a third: `! warn MISALIGNED "Call the bank about the card fee" sits 2 pt below the middle of its row`.
+
+## How to read a scene
+
+```
+scene 2 · 640x480 @1x · settled · frame 1.0 ms
+limits: extra windows draw inside this one · ...
+y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @93-128 | w33gpkw:button "Delete" @183-238
+```
+
+| Part | Meaning |
+|---|---|
+| `scene 2` | The read's number. Diffs name it: `scene 3 since 2` |
+| `640x480 @1x` | Window size in points, and pixels per point. An app that zooms shows `(zoom 1.1)`: its points are the window's over the zoom, and its pictures keep the window's pixels |
+| `settled` | Nothing is moving and no tooltip is on its way. `moving` means a spinner or fade was still going after `max_ms` |
+| `focus w33gpkw button "Delete" (hidden, in the list at y86-306)` | The widget that holds keyboard focus, on every read, even out of view |
+| `limits:` | What this scene cannot show |
+| `y86` | The row's top, in points from the window's top |
+| `w33gpkw:button "Delete"` | Ref, role, and words. Only things you can act on show a ref |
+| `@183-238` | Left and right edges, in points |
+| `(off)`, `(on,hidden)` | States: `on`, `off`, `open`, `closed`, `disabled`, `focused`, `elided`, `hidden`, `partly hidden`, `covered` (under a window, or a modal or a pop-up's backdrop that takes its clicks), and in `ui_find` `unpainted` |
+| `="Home"` | The value a field or picker holds |
+| `(31 more rows below the list at y86-306; scroll or use find)` | Rows scrolled out of view |
+
+A ref is `w` plus six letters or digits. It is made from the widget's role and words, so it stays the same when other rows come and go. It changes when the words change: `"2 open"` and `"3 open"` have different refs. Widgets that show the same words in the same spot, like a column of `On` switches, each keep their own ref: turn one off, and only its ref changes. A field with only grey hint words is named by them, whether they show or not.
+
+A widget under an id the app chose, like a picker made with `ComboBox::from_id_salt`, keeps its ref when its words change, as in another language. A ref stays with the widget it first named, through scrolls and clicks; it never passes to another widget whose words alone match. Icons from an icon font print as their code, like `"\u{e5c4}"`.
+
+A control's ref takes in its row's words when they sit in its own row, like the `horizontal` it shares with them, or before it. Words after it in another part of the page, like the page beside a side list, never do, so a pick keeps its ref when it turns on.
+
+A widget that draws nothing you can see, like a button faded out or drawn wholly transparent until its row is hovered, is left out of the rows, with a note that counts them. `ui_find` lists it as `unpainted`. Hover its row, and the diff shows it come. A box laid over a row only to take its clicks draws nothing too. When it lies over a control, `COVERED` says so, and a click on that control's ref is refused, since the box would take it.
+
+A list that lays out only the rows in view says so: `(the list at y19-119 runs on 21886 pt below with nothing laid out; rows there may show only once scrolled into view)`. `ui_find` cannot reach those rows; scroll, then find again.
+
+`ui_scene` can narrow what it returns:
+
+| Argument | Example | Returns |
+|---|---|---|
+| `min_severity` | `"warn"` | Only flags at this level or worse; the rows stay |
+| `region` | `[0, 0, 480, 80]` | Only widgets whose middle lies in that box: left, top, width, height |
+| `root` | `"wvfqkrj"` | Only that widget and what it holds, like one window |
+| `format` | `"table"` | One tab-separated line per widget, with the full box |
+
+## How to read a diff
+
+```
+scene 3 since 2 · settled
++ wew9y3q label "2 open" @8,57,40,15
+~ 15 widgets moved by 0,-24
+- w4csski label "3 open" @8,57,40,15
+- w33gpkw button "Delete" @183,86,55,20
+~ wbmdcxp textinput "New task" ="Pay rent" @69,33,240,20 focused  (was "New task")
+seen since last read: "Added: Pay rent"
+flags:
+! new error UNLABELLED clickable w6hjbgw checkbox @8,136 has no name or words
+```
+
+| Line | Meaning |
+|---|---|
+| `scene 3 since 2` | Changes from read 2 to read 3 |
+| `+` | A widget that showed up |
+| `-` | A widget that went away |
+| `~ ... (was ...)` | A widget that changed. `(was ...)` holds the old words, value, and states |
+| `~ 15 widgets moved by 0,-24` | Many widgets slid the same way, folded into one line |
+| `@8,57,40,15` | The box: left, top, width, height |
+| `cursor PointingHand (was Default)` | The pointer's look changed |
+| `focus wbmdcxp textinput "New task" (was none)` | Keyboard focus moved; `focus none` when it left every widget. After `ui_press_key` the line always shows, even when focus held; with `observe: "none"` it ends the status line |
+| `seen since last read:` | Words that showed and went between two reads, like a toast. At most 20, then `(+140 more)`; none when most of the page changed |
+| `! new` | A flag this step caused |
+
+A diff covers everything since your last diff or whole `ui_scene`. A step with `observe: "none"` leaves that start in place, so the next diff shows its change too. `ui_find`, `ui_wait_for`, and a `ui_scene` with `root` or `region` leave it in place too, and leave the `seen since last read` words for the next whole read. A `ui_scene` with `root` or `region` prints none of them, so its header stays short; it still names focus.
+
+### When most of the page changed
+
+A diff that would run past 1,000 characters and past the whole scene comes back as a summary. Opening another page, clearing a list, or a long scroll does that. A whole read costs less there, and its rows read better than `+` and `-` lines.
+
+```
+scene 8 since 7 · settled
+most of the page changed: 4 new, 89 gone, 5 changed
+first new or changed rows:
+y57 | label "0 open" @8-48
+y195 | text "Home 0" @312-354 | text "Work 0" @401-439 | text "Errands 0" @482-532
+y256 | label "keys seen: 3" @8-77
+For the rows, read ui_scene; narrow it with root or region, or use ui_find.
+```
+
+The summary keeps the counts, the cursor, focus, and seen lines, the first three rows that came or changed, and every `! new` flag. The next diff runs from this read. For the rest, read the part you need with `ui_find` or `region`, or the whole `ui_scene`.
+
+## Flags
+
+| Flag | What it means | What to do |
+|---|---|---|
+| `CUT` | Words cut off at the edge of their box | Widen the box or let it wrap |
+| `ELIDED` | Words shortened with "…" | Check the full words still reach the user, like in a hover |
+| `OVERLAP` | Two pieces of text drawn on top of each other | Fix the layout |
+| `LOW_CONTRAST` | Text too faint against its background | Darken the text or lighten the background |
+| `OFFSCREEN` | Part of a widget past the window's edge | Try a larger `ui_resize`; if the app should fit, fix the layout |
+| `UNLABELLED` | A clickable thing with no name | Give it words or a label |
+| `MISSING_GLYPH` | A letter the font lacks | Add a font that has it |
+| `MISALIGNED` | Text off the line its neighbors share, or items in one row at different heights | Fix the alignment or the row's layout |
+| `COVERED` | A widget mostly hidden under a window or other paint, or under a box that takes its clicks and draws nothing. Controls under a modal or a pop-up's backdrop share one flag: `7 controls lie under a modal; ...` | Expected while a window or modal is open; a fault if not |
+| `PLACEHOLDER` | Leftover text like "Lorem" or "TODO:" | Replace it |
+
+Each flag is `error`, `warn`, or `note`. Notes are often fine.
+
+## Errors
+
+Every failed call starts with a kind, then words. The words say what happened and what to do.
+
+| Kind | Means | What to do |
+|---|---|---|
+| `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...` | Fix the argument |
+| `bad_request` | The app refused the request. The ref was never shown, or is out of view, or is covered by a window, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
+| `ref_gone` | The ref named something that changed or left. The words list refs with the same words | Read the scene again, or use a listed ref |
+| `ui_blocked` | The app's own code held its UI thread for 2 s, like a file dialog or a long task | `running`: it will finish; do not send it again. `dropped`: it never ran; send it again after a read answers |
+| `timeout` | `ui_wait_for` saw no such words in `max_ms` | Check the words, give a longer `max_ms`, or read the scene |
+| `unknown_command` | No app command by that name. The words list the ones there are | Use a listed name |
+| `command_failed` | The app's command returned an error, like `n must be at most 10000; got 20000` | Fix its `args` |
+| `no_app` | No app is running, or none by that name | `app_start` first, or check `app` |
+| `building` | The app has not written its ready file yet | Call `app_start` again with the same arguments |
+| `exited` | The app quit. The words hold the end of its stderr | Read the stderr; fix the command or the build |
+| `panicked` | The app panicked. The words hold the panic | Read the panic; `app_log` has more |
+| `refused` | The app's ready file is bad or from another version | Rebuild the app and the server from the same version |
+| `bad_token` | Wrong token on the wire | Read the token from the ready file again |
+| `io` | The connection broke | `app_list` to see the state; start the app again |
+
+A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
+
+## What the scene cannot see
+
+- **Wrong numbers.** A total that does not add up looks fine. Work out what it should be and compare.
+- **Painted shapes.** Lines, bars, and plots drawn with the painter show only their words. Use `ui_screenshot` to see them.
+- **Colors and icons.** The scene names text and controls, not how they look, other than the contrast flag.
+- **Extra windows.** They draw inside the main window.
+- **Loading images.** They show as blank.
+- **Retina wrapping.** Text wraps as on a 1x screen.
+
+When the scene cannot answer, take a picture. `ui_screenshot` returns the image. `ui_screenshot {"path": "shot.png"}` saves it instead and costs no image tokens.
+
+## Cost
+
+Each call is a turn, and each turn reads the whole talk again. So the cheapest walk takes fewer calls, then reads less in each.
+
+| Read | Size, measured |
+|---|---|
+| `ui_find` | A few rows: about 50 to 100 tokens |
+| An action's diff | About 10 to 200 tokens; a summed up page swap about 100 to 400 |
+| `ui_scene` | The whole screen: about 900 tokens for the demo with 20 tasks; about 3,900 for a busy page with a long table |
+| `ui_screenshot` | About 1,300 tokens at 1280 by 780 pixels, whatever it shows |
+
+The demo numbers are characters over 4, an estimate.
+
+Tips:
+
+- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
+- Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
+- Take a picture for color, icons, chart shapes, or a last proof. Never take one to read words the scene gives.
+- Seed data with an app command, not by clicking.
+
+## More
+
+- An app that follows the system's light or dark mode sees dark. Pass `"env": {"EGUI_HEADLESS_THEME": "light"}` to `app_start` to change that.
+- `app_log` reads stdout, stderr, and the app's own records: panics, links it opened, text it copied.
+- `ui_hover` waits out the app's tooltip delay, so a tooltip shows in its diff.
+- `ui_drag {"from": "w3f9ak2", "to": [400, 120], "frames_at": [0.25, 0.5]}` stops at those parts of the way with the button down. The reply holds a diff for each stop, then one for the end.
+- `ui_resize` keeps to the smallest and largest window the app allows. The reply's first line says when the window took another size than the one you asked for.
+- `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
+- `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
+- Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.

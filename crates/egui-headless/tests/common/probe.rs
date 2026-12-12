@@ -1,0 +1,287 @@
+//! A tiny app that reports on the runner from the inside: a slow fade, a key counter in its
+//! raw input hook, an output hook counter, its own theme and style, a late repaint request,
+//! panics on demand, a button that holds the UI thread until a file appears, and buttons
+//! that open a link, copy, and send window commands, a button under a box that takes its
+//! clicks, and two lists that take clicks, one with room to spare and one full of words.
+
+use eframe::egui;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The file whose arrival ends the hold that the Hold button starts.
+pub const RELEASE_ENV: &str = "EGUI_HEADLESS_PROBE_RELEASE";
+/// The smallest window the app's viewport allows, `WIDTHxHEIGHT`, when set.
+pub const MIN_SIZE_ENV: &str = "EGUI_HEADLESS_PROBE_MIN_SIZE";
+
+pub struct Probe {
+    ctx: egui::Context,
+    fade: bool,
+    keys: usize,
+    outputs: usize,
+    bumps: usize,
+    pressed: String,
+    release: Option<PathBuf>,
+    /// When a background thread asked for a repaint, and when a frame first saw it.
+    woke: Arc<Mutex<Option<Instant>>>,
+    seen: Option<Instant>,
+}
+
+impl Probe {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_theme(egui::Theme::Light);
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.visuals.panel_fill = egui::Color32::from_rgb(250, 240, 200);
+            s.spacing.item_spacing = egui::vec2(13.0, 7.0);
+        });
+        Self {
+            ctx: cc.egui_ctx.clone(),
+            fade: false,
+            keys: 0,
+            outputs: 0,
+            bumps: 0,
+            pressed: "nothing".into(),
+            release: std::env::var_os(RELEASE_ENV).map(PathBuf::from),
+            woke: Arc::default(),
+            seen: None,
+        }
+    }
+
+    fn style(&self) -> serde_json::Value {
+        let style = self.ctx.global_style();
+        let fill = style.visuals.panel_fill;
+        json!({
+            "panel_fill": [fill.r(), fill.g(), fill.b()],
+            "item_spacing": [style.spacing.item_spacing.x, style.spacing.item_spacing.y],
+            "theme": format!("{:?}", self.ctx.theme()),
+            "os": format!("{:?}", self.ctx.os()),
+        })
+    }
+
+    fn repaint_later(&self) {
+        let (woke, ctx) = (Arc::clone(&self.woke), self.ctx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            *woke.lock().expect("woke") = Some(Instant::now());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Holds the UI thread, as a native dialog does, until the release file appears.
+    fn hold(&self) {
+        let Some(release) = &self.release else {
+            return;
+        };
+        while !release.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn note_press(&mut self, ui: &egui::Ui, press: &egui::Response) {
+        let which = match (
+            press.clicked(),
+            press.secondary_clicked(),
+            press.middle_clicked(),
+        ) {
+            (true, _, _) => "primary",
+            (_, true, _) => "secondary",
+            (_, _, true) => "middle",
+            _ => return,
+        };
+        let shift = if ui.input(|i| i.modifiers.shift) {
+            " shift"
+        } else {
+            ""
+        };
+        self.pressed = format!("{which}{shift}");
+    }
+
+    /// A list `height` tall that takes clicks on its own room, holding rows of plain words a
+    /// row apart, which egui lets the reader select, so a click on them is theirs, not the
+    /// list's.
+    fn list(&mut self, ui: &mut egui::Ui, name: &str, height: f32, rows: &[&str]) {
+        let (rect, list) = ui.allocate_exact_size(egui::vec2(220.0, height), egui::Sense::click());
+        list.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::List, true, name));
+        for (i, row) in rows.iter().enumerate() {
+            let at = egui::Rect::from_min_size(
+                rect.min + egui::vec2(0.0, 15.0 * i as f32),
+                egui::vec2(220.0, 15.0),
+            );
+            ui.new_child(egui::UiBuilder::new().max_rect(at))
+                .add(egui::Label::new(*row));
+        }
+        if list.clicked() {
+            self.pressed = name.to_lowercase();
+            // The pressed label above drew before this click; show it on the next frame.
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn wake_delay_ms(&self) -> Option<u128> {
+        let woke = (*self.woke.lock().expect("woke"))?;
+        Some(self.seen?.duration_since(woke).as_millis())
+    }
+}
+
+impl eframe::App for Probe {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.keys += raw
+            .events
+            .iter()
+            .filter(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+            .count();
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, _output: &mut egui::FullOutput) {
+        self.outputs += 1;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.seen.is_none() && self.woke.lock().expect("woke").is_some() {
+            self.seen = Some(Instant::now());
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            if ui.button("Fade").clicked() {
+                self.fade = !self.fade;
+            }
+            let fade = ui
+                .ctx()
+                .animate_bool_with_time(egui::Id::unique("fade"), self.fade, 2.0);
+            ui.label(format!("fade {fade:.3}"));
+            ui.label(format!("keys {}", self.keys));
+            if ui.button("Hold").clicked() {
+                self.hold();
+            }
+            let press = ui.button("Press me");
+            self.note_press(ui, &press);
+            ui.label(format!("pressed {}", self.pressed));
+            let hover = ui.button("Hover me").on_hover_text("Probe tip");
+            if hover.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            ui.label(format!("hovered {}", hover.hovered()));
+            if ui.button("Link").clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab("https://example.com/docs"));
+            }
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text("probe text".into());
+            }
+            if ui.button("Copy image").clicked() {
+                ui.ctx()
+                    .copy_image(egui::ColorImage::filled([2, 3], egui::Color32::RED));
+            }
+            if ui.button("Title").clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Title("Probe two".into()));
+            }
+            ui.label(format!("bumps {}", self.bumps));
+            // A box laid over a button after it, drawing nothing: egui hands it the clicks.
+            let row = ui.horizontal(|ui| ui.button("Under band").clicked());
+            if row.inner {
+                self.pressed = "under band".into();
+            }
+            let band = ui.interact(
+                row.response.rect,
+                egui::Id::unique("band"),
+                egui::Sense::click(),
+            );
+            if band.clicked() {
+                self.pressed = "band".into();
+            }
+            self.list(ui, "Roomy list", 80.0, &["Row A"]);
+            let full = [
+                "Groceries at the corner market",
+                "Coffee with the team on Friday",
+                "Train pass for the whole month",
+            ];
+            self.list(ui, "Full list", 45.0, &full);
+        });
+    }
+}
+
+/// The app's viewport, as its windowed `main` would hand eframe.
+fn viewport() -> egui::ViewportBuilder {
+    let min = std::env::var(MIN_SIZE_ENV).ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some(egui::vec2(w.parse().ok()?, h.parse().ok()?))
+    });
+    match min {
+        Some(min) => egui::ViewportBuilder::default().with_min_inner_size(min),
+        None => egui::ViewportBuilder::default(),
+    }
+}
+
+pub fn main() -> eframe::Result {
+    egui_headless::app("probe", Probe::new)
+        .viewport(viewport())
+        .command(
+            "style",
+            "The app's theme, style, and OS as egui sees them",
+            |p: &mut Probe, _| Ok(p.style()),
+        )
+        .command(
+            "repaint_later",
+            "Ask for a repaint from another thread in 300 ms",
+            |p: &mut Probe, _| {
+                p.repaint_later();
+                Ok(json!({}))
+            },
+        )
+        .command(
+            "wake_delay",
+            "Milliseconds from that request to the frame that saw it",
+            |p: &mut Probe, _| Ok(json!({ "ms": p.wake_delay_ms() })),
+        )
+        .command("bump", "Add one to the bumps count", |p: &mut Probe, _| {
+            p.bumps += 1;
+            Ok(json!({ "bumps": p.bumps }))
+        })
+        .command(
+            "hooks",
+            "How many frames ran the output hook, and the system theme egui got",
+            |p: &mut Probe, _| {
+                Ok(json!({
+                    "outputs": p.outputs,
+                    "system_theme": p.ctx.system_theme().map(|t| format!("{t:?}")),
+                }))
+            },
+        )
+        .command(
+            "panic_thread",
+            "Panic on a thread named worker",
+            |_: &mut Probe, _| {
+                let worker = std::thread::Builder::new()
+                    .name("worker".into())
+                    .spawn(|| panic!("boom in worker"))?;
+                Ok(json!({ "joined_ok": worker.join().is_ok() }))
+            },
+        )
+        .command(
+            "zoom",
+            "Set the app's zoom factor, as an app's zoom setting does",
+            |p: &mut Probe, args| {
+                let factor = args["factor"].as_f64().unwrap_or(1.0) as f32;
+                p.ctx.set_zoom_factor(factor);
+                Ok(json!({ "factor": factor }))
+            },
+        )
+        .command(
+            "min_size",
+            "Send a window command setting the smallest window size",
+            |p: &mut Probe, args| {
+                let size = egui::vec2(
+                    args["width"].as_f64().unwrap_or(0.0) as f32,
+                    args["height"].as_f64().unwrap_or(0.0) as f32,
+                );
+                p.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+                Ok(json!({}))
+            },
+        )
+        .command("panic_ui", "Panic on the UI thread", |_: &mut Probe, _| {
+            panic!("boom on the ui thread")
+        })
+        .run()
+}

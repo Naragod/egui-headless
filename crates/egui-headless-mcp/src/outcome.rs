@@ -1,0 +1,177 @@
+//! What a tool hands back: a reply turned into text or a picture, or a failure an agent can
+//! branch on. Every failure starts with its kind, like `ref_gone: ...`.
+
+use egui_headless::protocol::{ErrorKind, Reply};
+use rmcp::model::{CallToolResult, ContentBlock};
+
+use crate::args::ArgError;
+
+/// A failure, with a kind an agent can branch on and words a person can read.
+#[derive(Debug, PartialEq)]
+pub struct Fail {
+    pub kind: String,
+    pub text: String,
+}
+
+impl Fail {
+    pub fn new(kind: &str, text: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl From<ArgError> for Fail {
+    fn from(ArgError(why): ArgError) -> Self {
+        Fail::new("bad_args", why)
+    }
+}
+
+pub fn kind_name(kind: &ErrorKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{kind:?}"))
+}
+
+/// A failed reply keeps the app's own kind and words, unchanged: they say whether the
+/// request ran, and an added hint could invite a second send.
+pub fn reply_fail(reply: &Reply) -> Fail {
+    let kind = reply
+        .error
+        .as_ref()
+        .map(kind_name)
+        .unwrap_or_else(|| "failed".into());
+    // An app built before its texts dropped the kind still leads with it; say it once.
+    let text = reply
+        .text
+        .strip_prefix(&format!("{kind}: "))
+        .unwrap_or(&reply.text);
+    Fail::new(&kind, text)
+}
+
+pub fn fail_result(fail: Fail) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "{}: {}",
+        fail.kind, fail.text
+    ))])
+}
+
+pub fn text_result(text: impl Into<String>) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(text)])
+}
+
+/// A reply as a tool result: its text, which leads with a command's result, and a picture
+/// when the data holds one.
+pub fn reply_result(reply: Reply) -> CallToolResult {
+    if !reply.ok {
+        return fail_result(reply_fail(&reply));
+    }
+    let data = reply.data.unwrap_or_default();
+    let mut content = Vec::new();
+    if !reply.text.is_empty() {
+        content.push(ContentBlock::text(reply.text));
+    }
+    if let Some(png) = data.get("png_base64").and_then(|v| v.as_str()) {
+        content.push(ContentBlock::image(png, "image/png"));
+    }
+    if content.is_empty() {
+        content.push(ContentBlock::text("ok"));
+    }
+    CallToolResult::success(content)
+}
+
+/// Where focus went after a key step of a batch that read nothing back, as one line:
+/// `step 2 focus wkrwas4 button "Help"`. A Tab walk in one batch keeps every stop.
+pub fn key_stop(index: usize, status: &str) -> String {
+    let focus = status.split_once(" · focus ").map_or("unknown", |(_, f)| f);
+    format!("step {} focus {focus}", index + 1)
+}
+
+/// A reply with `lines` ahead of its text.
+pub fn with_lines_ahead(mut reply: Reply, lines: &[String]) -> Reply {
+    if !lines.is_empty() {
+        reply.text = format!("{}\n{}", lines.join("\n"), reply.text);
+    }
+    reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn texts(result: &CallToolResult) -> Vec<String> {
+        result
+            .content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn an_ok_reply_is_its_text() {
+        let result = reply_result(Reply::ok(1, "scene 3 settled"));
+        assert_eq!(result.is_error, Some(false));
+        assert_eq!(texts(&result), ["scene 3 settled"]);
+    }
+
+    #[test]
+    fn a_picture_becomes_an_image() {
+        let mut reply = Reply::ok(1, "");
+        reply.data = Some(json!({"png_base64": "iVBORw0KGgo="}));
+        let result = reply_result(reply);
+        let image = result.content[0].as_image().expect("image");
+        assert_eq!(
+            (image.data.as_str(), image.mime_type.as_str()),
+            ("iVBORw0KGgo=", "image/png")
+        );
+    }
+
+    #[test]
+    fn a_command_result_shows_once() {
+        let mut reply = Reply::ok(1, "{\"result\":{\"tasks\":20}}\nscene 4 since 3");
+        reply.data = Some(json!({"result": {"tasks": 20}}));
+        let got = texts(&reply_result(reply)).join("\n");
+        assert_eq!(got.matches("result").count(), 1, "{got}");
+    }
+
+    #[test]
+    fn an_error_reply_starts_with_its_kind_once() {
+        for text in [
+            "w3f9ak is gone; same words: w8k2mp",
+            "ref_gone: w3f9ak is gone; same words: w8k2mp",
+        ] {
+            let result = reply_result(Reply::err(1, ErrorKind::RefGone, text));
+            assert_eq!(result.is_error, Some(true));
+            let got = &texts(&result)[0];
+            assert_eq!(got, "ref_gone: w3f9ak is gone; same words: w8k2mp");
+        }
+    }
+
+    #[test]
+    fn ui_blocked_forwards_the_apps_words_alone() {
+        let words = "the app's own code has held its UI thread for 2.1 s. This request was dropped before it ran, so nothing happened.";
+        let got = &texts(&reply_result(Reply::err(1, ErrorKind::UiBlocked, words)))[0];
+        assert_eq!(got, &format!("ui_blocked: {words}"));
+    }
+
+    #[test]
+    fn a_key_stop_names_the_focus_a_status_gives() {
+        let status = r#"ok · scene 5 · settled · focus wkrwas4 button "Help""#;
+        assert_eq!(key_stop(1, status), r#"step 2 focus wkrwas4 button "Help""#);
+        assert_eq!(
+            key_stop(0, "ok · scene 5 · settled"),
+            "step 1 focus unknown"
+        );
+    }
+
+    #[test]
+    fn lines_go_ahead_of_a_replys_text() {
+        let lines = ["step 1 focus none".to_owned()];
+        let reply = with_lines_ahead(Reply::ok(1, "scene 3 since 2"), &lines);
+        assert_eq!(reply.text, "step 1 focus none\nscene 3 since 2");
+        assert_eq!(with_lines_ahead(Reply::ok(1, "x"), &[]).text, "x");
+    }
+}

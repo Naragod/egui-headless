@@ -1,0 +1,1522 @@
+//! The frame loop. Each frame runs in eframe's order: agent input into `RawInput`, the app's
+//! `raw_input_hook`, `logic` then `ui`, `output_hook`, then textures. Time is the real clock.
+//! Theme, style, and OS stay the app's and the host's.
+
+use crate::app::Command;
+use crate::input::{self, FrameInput};
+use crate::journal::{self, Journal, lock};
+use crate::options::{Options, check_size};
+use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Target};
+use crate::scene::{self, Filter, Header, Scene, Widget};
+use crate::server::{Msg, Shared};
+use base64::Engine as _;
+use egui::{LayerId, Pos2, Rect};
+use egui_kittest::TestRenderer as _;
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::hash::{Hash as _, Hasher as _};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// One frame of a 60 Hz display: the fastest the loop runs, as vsync paces a window.
+const FRAME: Duration = Duration::from_micros(16_667);
+/// A repaint due sooner than this keeps a read from calling the screen settled.
+const SOON: Duration = Duration::from_millis(50);
+/// Refs remembered from earlier reads, so a stale one can say what it was; also the most
+/// places the seen-since-read list keeps.
+const KNOWN_REFS: usize = 10_000;
+/// The largest picture side when the renderer cannot say, as WebGPU guarantees.
+const MIN_TEXTURE_SIDE: u32 = 8192;
+
+type Deadline = Arc<Mutex<Option<Instant>>>;
+
+pub(crate) struct Runner<A> {
+    app: A,
+    commands: Vec<Command<A>>,
+    ctx: egui::Context,
+    frame: eframe::Frame,
+    renderer: egui_kittest::wgpu::WgpuTestRenderer,
+    shared: Arc<Shared>,
+    /// The window's size on the host, in its points before the app's zoom.
+    size: egui::Vec2,
+    /// The host's pixels per point, before the app's zoom.
+    pixels_per_point: f32,
+    /// The smallest and largest window the app allows, in the host's points.
+    min_size: Option<egui::Vec2>,
+    max_size: Option<egui::Vec2>,
+    start: Instant,
+    last_step: Instant,
+    /// When a frame last carried pointer input: a move, a press, or a wheel turn.
+    last_pointer: Option<Instant>,
+    /// When the app next wants a frame; set by its repaint requests.
+    deadline: Deadline,
+    queue: VecDeque<FrameInput>,
+    /// The last frame's output, kept for pictures.
+    last_output: egui::FullOutput,
+    /// The last full AccessKit tree; a frame may send none.
+    tree: Option<accesskit::TreeUpdate>,
+    /// The scene of the last frame, header empty.
+    latest: Scene,
+    /// The last scene a read handed to the agent whole, as a scene or a diff. Diffs run from it.
+    last_read: Scene,
+    /// What that read took over, kept until the next request so it can go back when the
+    /// agent never got the reply.
+    handover: Option<Handover>,
+    /// Every widget a read has handed out, by ref; a ref acts on the widget it named here.
+    known_refs: HashMap<String, Widget>,
+    /// Every ref the scenes have handed out, so a widget keeps its ref from frame to frame.
+    book: scene::RefBook,
+    /// How many reads so far; each read's header carries its number.
+    reads: u64,
+    /// Widgets shown since the last whole read, by where they sat, to catch a toast between
+    /// reads. A label that changes words in place stays one entry.
+    seen_since_read: HashMap<u64, Seen>,
+    /// What a paste delivers: set by the agent or by the app's own copy.
+    clipboard: String,
+    copied: Option<String>,
+    opened_link: Option<String>,
+    cursor: egui::CursorIcon,
+    frame_ms: f32,
+    system_theme: Option<egui::Theme>,
+}
+
+/// A widget a frame showed: its ref and words.
+#[derive(Debug)]
+struct Seen {
+    r#ref: String,
+    name: String,
+}
+
+/// What a whole read took over: the scene diffs ran from, the seen list, the header notes.
+struct Handover {
+    before: Scene,
+    seen: HashMap<u64, Seen>,
+    copied: Option<String>,
+    opened_link: Option<String>,
+}
+
+impl<A: eframe::App> Runner<A> {
+    pub fn new(
+        build: impl FnOnce(&eframe::CreationContext<'_>) -> A,
+        commands: Vec<Command<A>>,
+        options: &Options,
+        tx: Sender<Msg>,
+        shared: Arc<Shared>,
+    ) -> Result<Self, String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        scene::track_layers(&ctx);
+        let deadline: Deadline = Arc::new(Mutex::new(Some(Instant::now())));
+        wake_on_repaint(&ctx, Arc::clone(&deadline), tx);
+        let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut frame = eframe::Frame::_new_kittest();
+        let renderer = renderer()?;
+        renderer.setup_eframe(&mut cc, &mut frame);
+        let app = build(&cc);
+        let now = Instant::now();
+        Ok(Self {
+            app,
+            commands,
+            ctx,
+            frame,
+            renderer,
+            shared,
+            size: fit(options.size, options.min_size, options.max_size),
+            pixels_per_point: options.pixels_per_point,
+            min_size: options.min_size,
+            max_size: options.max_size,
+            start: now,
+            last_step: now - FRAME,
+            last_pointer: None,
+            deadline,
+            queue: VecDeque::new(),
+            last_output: egui::FullOutput::default(),
+            tree: None,
+            latest: Scene::default(),
+            last_read: Scene::default(),
+            handover: None,
+            known_refs: HashMap::new(),
+            book: scene::RefBook::default(),
+            reads: 0,
+            seen_since_read: HashMap::new(),
+            clipboard: String::new(),
+            copied: None,
+            opened_link: None,
+            cursor: egui::CursorIcon::Default,
+            frame_ms: 0.0,
+            system_theme: options.system_theme,
+        })
+    }
+
+    /// Answers requests and runs frames when the app asks for them; sleeps otherwise.
+    pub fn run(mut self, rx: Receiver<Msg>) {
+        self.step();
+        loop {
+            let msg = match self.next_frame_at() {
+                Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match msg {
+                Ok(Msg::Request {
+                    id,
+                    request,
+                    reply,
+                    ticket,
+                }) => {
+                    // A request the server dropped with ui_blocked never runs.
+                    if ticket.start() {
+                        self.answer(id, request, &reply);
+                    }
+                }
+                Ok(Msg::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Msg::Quit) | Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if self.next_frame_at().is_some_and(|at| at <= Instant::now()) {
+                self.step();
+            }
+        }
+    }
+
+    /// Answers one request. When the asker gave up with ui_blocked, the read the request took
+    /// goes back, so the next diff still runs from the last scene the agent saw.
+    fn answer(&mut self, id: u64, request: Request, reply: &Sender<Reply>) {
+        self.handover = None;
+        let answer = self.handle(id, request).unwrap_or_else(|refused| refused);
+        if reply.send(answer).is_err() {
+            self.take_back();
+        }
+    }
+
+    /// The reply to a request, or the reply that refused it.
+    fn handle(&mut self, id: u64, request: Request) -> Result<Reply, Reply> {
+        match request {
+            // The server answers these two itself; they stay here to keep the match whole.
+            Request::Info => Ok(self.shared.catalog.info(id)),
+            Request::Log { since } => Ok(journal::log_reply(id, &self.shared.journal, since)),
+            Request::Scene {
+                format,
+                root,
+                region,
+                min_severity,
+                max_ms,
+            } => {
+                let filter = Filter {
+                    root,
+                    region: region.map(|[x, y, w, h]| {
+                        Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+                    }),
+                    min_severity,
+                };
+                Ok(self.read_scene(id, format, &filter, max_ms))
+            }
+            Request::Find { text } => {
+                let settled = self.settle(DEFAULT_MAX_MS);
+                let s = self.numbered(settled);
+                Ok(read_reply(id, scene::find(&s, &text), &s))
+            }
+            Request::Click {
+                target,
+                button,
+                modifiers,
+                observe,
+                max_ms,
+            } => {
+                let at = self.locate_click(id, &target)?;
+                let m = input::modifiers(&modifiers);
+                let frames = input::held(input::click(at, input::button(button), m), m);
+                Ok(self.act(id, frames, observe, max_ms))
+            }
+            Request::Hover {
+                target,
+                observe,
+                max_ms,
+            } => {
+                let at = self.locate(id, &target)?;
+                Ok(self.act(id, input::hover(at), observe, max_ms))
+            }
+            Request::TypeText {
+                target,
+                text,
+                observe,
+                max_ms,
+            } => {
+                let at = self.locate(id, &target)?;
+                let field = self.field_named(&target);
+                let reply = self.act(id, input::type_text(at, text), observe, max_ms);
+                match field.filter(|(_, w)| !self.has_focus(w)) {
+                    None => Ok(reply),
+                    Some((r, w)) => {
+                        self.take_back();
+                        Err(no_focus(id, &r, &w, at))
+                    }
+                }
+            }
+            Request::PressKey {
+                key,
+                modifiers,
+                observe,
+                max_ms,
+            } => {
+                let key = input::key(&key).map_err(|e| bad_request(id, e))?;
+                let m = input::modifiers(&modifiers);
+                let frames = input::held(input::key_events(key, m, &self.clipboard), m);
+                Ok(self.act_saying_focus(id, frames, observe, max_ms, true))
+            }
+            Request::Scroll {
+                target,
+                delta,
+                observe,
+                max_ms,
+            } => {
+                let at = self.locate(id, &target)?;
+                Ok(self.act(id, input::scroll(at, delta.into()), observe, max_ms))
+            }
+            Request::Drag {
+                from,
+                to,
+                frames_at,
+                observe,
+                max_ms,
+            } => {
+                let start = self.locate(id, &from)?;
+                let end = self.locate(id, &to)?;
+                Ok(self.drag(id, (start, end), &frames_at, observe, max_ms))
+            }
+            Request::DropFiles {
+                paths,
+                at,
+                observe,
+                max_ms,
+            } => {
+                let at = match at {
+                    Some(point) => self.point(id, point)?,
+                    None => self.window().center(),
+                };
+                let paths = input::absolute_files(&paths).map_err(|e| bad_request(id, e))?;
+                Ok(self.act(id, input::drop_files(paths, at), observe, max_ms))
+            }
+            Request::SetClipboard { text } => Ok(self.set_clipboard(id, text)),
+            Request::Resize { width, height } => self.resize(id, width, height),
+            Request::Screenshot { path } => self.screenshot(id, path),
+            Request::WaitFor {
+                text,
+                role,
+                region,
+                max_ms,
+            } => {
+                let wanted = Wanted {
+                    text: &text,
+                    role: role.as_deref(),
+                    region: region.map(|[x, y, w, h]| {
+                        Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+                    }),
+                };
+                self.wait_for(id, &wanted, max_ms)
+            }
+            Request::Command {
+                name,
+                args,
+                observe,
+                max_ms,
+            } => self.command(id, &name, args, observe, max_ms),
+        }
+    }
+
+    fn set_clipboard(&mut self, id: u64, text: String) -> Reply {
+        let reply = Reply::ok(
+            id,
+            format!(
+                "clipboard holds {} characters; a paste (command V) delivers them",
+                text.chars().count()
+            ),
+        );
+        self.clipboard = text;
+        reply
+    }
+
+    /// Resizes the window as a window manager would: within the sizes the app allows. The
+    /// reply says when the window took another size than the one asked for.
+    fn resize(&mut self, id: u64, width: f32, height: f32) -> Result<Reply, Reply> {
+        check_size(width, height).map_err(|e| bad_request(id, e))?;
+        let asked = egui::vec2(width, height);
+        self.size = fit(asked, self.min_size, self.max_size);
+        let reply = self.act(id, Vec::new(), Observe::Diff, DEFAULT_MAX_MS);
+        Ok(match self.size == asked {
+            true => reply,
+            false => with_note(reply, &kept_note(asked, self.size)),
+        })
+    }
+
+    /// One frame: the next queued input in, the app's frame, its output kept.
+    fn step(&mut self) {
+        *lock(&self.deadline) = None;
+        let input = self.queue.pop_front().unwrap_or_default();
+        if input.events.iter().any(is_pointer) {
+            self.last_pointer = Some(Instant::now());
+        }
+        let raw = self.raw_input(input);
+        let mut out = self.run_app(raw);
+        self.renderer.handle_delta(&mut out.textures_delta);
+        self.keep_platform_output(&mut out);
+        self.latest = self.capture(&mut out);
+        self.note_seen();
+        self.last_output = out;
+    }
+
+    /// The app's part of a frame, timed: its input hook, `logic` then `ui`, its output hook.
+    /// The watchdog sees this as the app's own code holding the UI thread.
+    fn run_app(&mut self, mut raw: egui::RawInput) -> egui::FullOutput {
+        let began = Instant::now();
+        self.last_step = began;
+        let (app, frame, ctx) = (&mut self.app, &mut self.frame, &self.ctx);
+        let out = self.shared.in_app(|| {
+            // Agent input is in `raw` before the hook runs, so the app's hook sees it.
+            app.raw_input_hook(ctx, &mut raw);
+            let mut out = ctx.run_ui(raw, |ui| {
+                app.logic(ui.ctx(), frame);
+                app.ui(ui, frame);
+            });
+            app.output_hook(ctx, &mut out);
+            out
+        });
+        self.frame_ms = began.elapsed().as_secs_f32() * 1000.0;
+        out
+    }
+
+    /// Notes each widget the frame shows, with its first words, for the next read's header.
+    /// Keyed by place, so a label that changes words each frame adds one entry, not one a frame.
+    fn note_seen(&mut self) {
+        for w in &self.latest.widgets {
+            if self.seen_since_read.len() >= KNOWN_REFS {
+                return;
+            }
+            if w.name.is_empty() || w.unpainted {
+                continue;
+            }
+            self.seen_since_read
+                .entry(place(w))
+                .or_insert_with(|| Seen {
+                    r#ref: w.r#ref.clone(),
+                    name: w.name.clone(),
+                });
+        }
+    }
+
+    /// The window in egui points, as eframe sizes it: its pixels over the host's pixels per
+    /// point times the app's zoom (egui-winit 0.38, `State::take_egui_input`). On the frame a
+    /// new zoom takes effect, egui itself rescales the rect it gets.
+    fn window(&self) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, self.size / self.ctx.zoom_factor())
+    }
+
+    fn raw_input(&self, input: FrameInput) -> egui::RawInput {
+        let screen = self.window();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(self.start.elapsed().as_secs_f64()),
+            predicted_dt: FRAME.as_secs_f32(),
+            events: input.events,
+            hovered_files: input.hovered,
+            dropped_files: input.dropped,
+            focused: true,
+            system_theme: self.system_theme,
+            ..egui::RawInput::default()
+        };
+        let viewport = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.native_pixels_per_point = Some(self.pixels_per_point);
+        viewport.inner_rect = Some(screen);
+        viewport.outer_rect = Some(screen);
+        viewport.focused = Some(true);
+        raw
+    }
+
+    /// Copied text, opened links, the cursor, and window commands stay inside: they go to the
+    /// journal and the next header, never to the host.
+    fn keep_platform_output(&mut self, out: &mut egui::FullOutput) {
+        let mut journal = journal::lock(&self.shared.journal);
+        for command in &out.platform_output.commands {
+            match command {
+                egui::OutputCommand::CopyText(text) => {
+                    journal.push("copy", text.as_str());
+                    self.clipboard.clone_from(text);
+                    self.copied = Some(text.clone());
+                }
+                egui::OutputCommand::CopyImage(image) => journal.push(
+                    "copy_image",
+                    format!("{}x{} px", image.width(), image.height()),
+                ),
+                egui::OutputCommand::OpenUrl(open) => {
+                    journal.push("open_url", open.url.as_str());
+                    self.opened_link = Some(open.url.clone());
+                }
+                egui::OutputCommand::TextSelectionSettled(_) => {}
+            }
+        }
+        if out.platform_output.cursor_icon != self.cursor {
+            self.cursor = out.platform_output.cursor_icon;
+            journal.push("cursor", format!("{:?}", self.cursor));
+        }
+        journal_viewport_commands(&out.viewport_output, &mut journal);
+        drop(journal);
+        self.follow_size_limits(&out.viewport_output);
+        if let Some(update) = out.platform_output.accesskit_update.take() {
+            self.tree = Some(update);
+        }
+    }
+
+    /// The size limits the app sets on its window as it runs, in the host's points: egui-winit
+    /// turns them to pixels at the app's zoom times the host's scale. A window outside new
+    /// limits takes them at once, and the next frame lays out at its new size.
+    fn follow_size_limits(&mut self, viewports: &BTreeMap<egui::ViewportId, egui::ViewportOutput>) {
+        let Some(root) = viewports.get(&egui::ViewportId::ROOT) else {
+            return;
+        };
+        let zoom = self.ctx.zoom_factor();
+        for command in &root.commands {
+            match command {
+                egui::ViewportCommand::MinInnerSize(s) => {
+                    self.min_size = (s.is_finite() && *s != egui::Vec2::ZERO).then_some(*s * zoom);
+                }
+                egui::ViewportCommand::MaxInnerSize(s) => {
+                    self.max_size = s.is_finite().then_some(*s * zoom);
+                }
+                _ => {}
+            }
+        }
+        let size = fit(self.size, self.min_size, self.max_size);
+        if size != self.size {
+            self.size = size;
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// The frame's scene. The shapes and the tree move in and back out, never copied.
+    fn capture(&mut self, out: &mut egui::FullOutput) -> Scene {
+        let layers = scene::paint_layers(&self.ctx, &out.shapes);
+        let capture = scene::FrameCapture {
+            shapes: std::mem::take(&mut out.shapes),
+            tree: self.tree.take(),
+            size: self.ctx.viewport_rect().size(),
+            pixels_per_point: self.ctx.pixels_per_point(),
+            page_bg: self.ctx.global_style().visuals.panel_fill,
+            widget_rects: scene::widget_rects(&self.ctx),
+            glyphs: Some(scene::GlyphCheck::from_context(&self.ctx)),
+            layers,
+            scroll_areas: scene::scroll_areas(&self.ctx),
+            pointer: scene::pointer_layers(&self.ctx),
+        };
+        let scene = scene::build_with(&capture, &mut self.book);
+        out.shapes = capture.shapes;
+        self.tree = capture.tree;
+        scene
+    }
+
+    /// When the app next wants a frame, if it wants one.
+    fn due(&self) -> Option<Instant> {
+        *lock(&self.deadline)
+    }
+
+    /// When the next frame runs: when the app asked, but never faster than the display.
+    fn next_frame_at(&self) -> Option<Instant> {
+        self.due().map(|at| at.max(self.last_step + FRAME))
+    }
+
+    fn repaint_soon(&self) -> bool {
+        self.due().is_some_and(|at| at < Instant::now() + SOON)
+    }
+
+    /// Sleeps until the display's next frame.
+    fn pace(&self) {
+        let next = self.last_step + FRAME;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        }
+    }
+
+    /// Runs the queued input, one frame each.
+    fn play(&mut self) {
+        while !self.queue.is_empty() {
+            self.pace();
+            self.step();
+        }
+    }
+
+    /// Frames until two in a row show the same widgets with no repaint due soon and no
+    /// tooltip pending, or `max_ms`.
+    fn settle(&mut self, max_ms: u64) -> bool {
+        let end = Instant::now() + Duration::from_millis(max_ms);
+        loop {
+            let before = self.latest.widgets.clone();
+            self.pace();
+            self.step();
+            let waiting = self.repaint_soon() || self.tooltip_due().is_some();
+            if !waiting && self.latest.widgets == before {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            self.rest_until_tooltip(end);
+        }
+    }
+
+    /// When egui wants the frame that shows a tooltip: it asks for one at the moment the
+    /// pointer will have rested for the tooltip delay, after a move or a scroll beside a widget
+    /// with a tooltip (egui 0.38, `Tooltip::should_show_tooltip`). A repaint due later, like a
+    /// clock's, is not one.
+    fn tooltip_due(&self) -> Option<Instant> {
+        let delay = self.ctx.global_style().interaction.tooltip_delay;
+        let rested = self.last_pointer? + Duration::try_from_secs_f32(delay).ok()?;
+        self.due().filter(|at| *at <= rested + SOON)
+    }
+
+    /// Sleeps until a pending tooltip's frame is due, or `end`, rather than a frame at a time.
+    fn rest_until_tooltip(&self, end: Instant) {
+        if self.repaint_soon() {
+            return;
+        }
+        if let Some(at) = self.tooltip_due() {
+            std::thread::sleep(at.min(end).saturating_duration_since(Instant::now()));
+        }
+    }
+
+    /// The latest frame as a numbered read with its header. It moves nothing diffs run from,
+    /// so a status, a find, or a part of the scene leaves the next diff whole.
+    fn numbered(&mut self, settled: bool) -> Scene {
+        let mut s = self.latest.clone();
+        self.reads += 1;
+        s.header = self.header(settled, &s);
+        self.remember_refs(&s);
+        self.shared.note_scene(self.reads);
+        s
+    }
+
+    /// A read the agent gets whole: the next diff runs from it, and it takes the seen list and
+    /// the header notes. Returns the scene the last diff ran from, and this one.
+    fn hand_over(&mut self, settled: bool) -> (&Scene, Scene) {
+        let s = self.numbered(settled);
+        let handover = Handover {
+            before: std::mem::replace(&mut self.last_read, s.clone()),
+            seen: std::mem::take(&mut self.seen_since_read),
+            copied: self.copied.take(),
+            opened_link: self.opened_link.take(),
+        };
+        (&self.handover.insert(handover).before, s)
+    }
+
+    /// Undoes the last whole read, for a reply nobody received.
+    fn take_back(&mut self) {
+        let Some(h) = self.handover.take() else {
+            return;
+        };
+        self.last_read = h.before;
+        self.seen_since_read.extend(h.seen);
+        self.copied = self.copied.take().or(h.copied);
+        self.opened_link = self.opened_link.take().or(h.opened_link);
+    }
+
+    /// What this read knows that the frame alone cannot tell. Copied text and an opened link
+    /// show until a whole read takes them.
+    fn header(&self, settled: bool, s: &Scene) -> Header {
+        Header {
+            number: self.reads,
+            settled,
+            moving_cause: (!settled)
+                .then(|| self.ctx.repaint_causes().first().map(cause_text))
+                .flatten(),
+            cursor: (self.cursor != egui::CursorIcon::Default)
+                .then(|| format!("{:?}", self.cursor)),
+            copied: self.copied.clone(),
+            opened_link: self.opened_link.clone(),
+            frame_ms: self.frame_ms,
+            seen_since_last: self.gone_since_read(s),
+            zoom: Some(self.ctx.zoom_factor()).filter(|z| *z != 1.0),
+        }
+    }
+
+    fn remember_refs(&mut self, s: &Scene) {
+        if self.known_refs.len() > KNOWN_REFS {
+            self.known_refs.clear();
+        }
+        for w in &s.widgets {
+            self.known_refs.insert(w.r#ref.clone(), w.clone());
+        }
+    }
+
+    fn gone_since_read(&self, now: &Scene) -> Vec<String> {
+        gone_between(&self.seen_since_read, now, &self.last_read)
+    }
+
+    /// Settles and replies with the scene. A whole scene moves the diff's base; a part of it
+    /// does not.
+    fn read_scene(&mut self, id: u64, format: Format, filter: &Filter, max_ms: u64) -> Reply {
+        let settled = self.settle(max_ms);
+        let whole = filter.root.is_none() && filter.region.is_none();
+        let s = if whole {
+            self.hand_over(settled).1
+        } else {
+            self.numbered(settled)
+        };
+        read_reply(id, scene::write(&s, format, filter), &s)
+    }
+
+    /// Plays an action's frames, settles, and replies as `observe` asks. A status reply leaves
+    /// the diff's base where it was, so the next diff covers this action too.
+    fn act(&mut self, id: u64, frames: Vec<FrameInput>, observe: Observe, max_ms: u64) -> Reply {
+        self.act_saying_focus(id, frames, observe, max_ms, false)
+    }
+
+    /// [`Self::act`]; with `focus`, a status or a diff says where keyboard focus is even when
+    /// it held, as after a key press, since a key acts on the focused widget.
+    fn act_saying_focus(
+        &mut self,
+        id: u64,
+        frames: Vec<FrameInput>,
+        observe: Observe,
+        max_ms: u64,
+        focus: bool,
+    ) -> Reply {
+        self.queue.extend(frames);
+        self.play();
+        let settled = self.settle(max_ms);
+        match observe {
+            Observe::None => {
+                let s = self.numbered(settled);
+                let text = match focus {
+                    true => format!("{} · {}", status(&s), scene::focus_line(&s)),
+                    false => status(&s),
+                };
+                read_reply(id, text, &s)
+            }
+            Observe::Diff => {
+                let (before, s) = self.hand_over(settled);
+                let text = match focus {
+                    true => scene::key_diff(before, &s),
+                    false => scene::diff(before, &s),
+                };
+                read_reply(id, text, &s)
+            }
+            Observe::Scene => {
+                let s = self.hand_over(settled).1;
+                read_reply(id, scene::write(&s, Format::Rows, &Filter::default()), &s)
+            }
+        }
+    }
+
+    /// A drag that stops at each fraction of the way in `stops`, button down, and says what
+    /// changed by each stop; the end replies as `observe` asks.
+    fn drag(
+        &mut self,
+        id: u64,
+        (from, to): (Pos2, Pos2),
+        stops: &[f32],
+        observe: Observe,
+        max_ms: u64,
+    ) -> Reply {
+        let mut stops = stops.to_vec();
+        stops.sort_by(f32::total_cmp);
+        stops.dedup();
+        let mut legs = input::drag_legs(from, to, &stops);
+        let last = legs.pop().unwrap_or_default();
+        let mut parts = Vec::new();
+        for (leg, stop) in legs.into_iter().zip(&stops) {
+            self.queue.extend(leg);
+            self.play();
+            let settled = self.settle(max_ms);
+            let (before, s) = self.hand_over(settled);
+            let at = from.lerp(to, *stop);
+            parts.push(format!(
+                "at {:.0}% of the drag, pointer at {:.0},{:.0}, button down:\n{}",
+                stop * 100.0,
+                at.x,
+                at.y,
+                scene::diff(before, &s)
+            ));
+        }
+        let reply = self.act(id, last, observe, max_ms);
+        match parts.is_empty() {
+            true => reply,
+            false => with_note(reply, &format!("{}at the end:", parts.concat())),
+        }
+    }
+
+    /// A point from the agent, inside the window. This refuses infinity and NaN too.
+    fn point(&self, id: u64, [x, y]: [f32; 2]) -> Result<Pos2, Reply> {
+        let at = egui::pos2(x, y);
+        if !self.window().contains(at) {
+            return Err(bad_request(
+                id,
+                format!(
+                    "point {x},{y} is outside the {:.0}x{:.0} window",
+                    self.window().width(),
+                    self.window().height()
+                ),
+            ));
+        }
+        Ok(at)
+    }
+
+    fn locate(&mut self, id: u64, target: &Target) -> Result<Pos2, Reply> {
+        match target {
+            Target::Point(point) => self.point(id, *point),
+            Target::Ref(r) => self.aim(id, r),
+        }
+    }
+
+    /// Where a click lands. A click on a disabled widget's ref is refused, as it would do
+    /// nothing, so its reply never reads as though it acted.
+    fn locate_click(&mut self, id: u64, target: &Target) -> Result<Pos2, Reply> {
+        if let Target::Ref(r) = target {
+            let w = self.resolve(id, r)?;
+            if w.is_disabled() {
+                return Err(disabled(id, r, &w));
+            }
+        }
+        self.locate(id, target)
+    }
+
+    /// Where a click on ref `r` lands: inside the part of its widget that shows, clear of any
+    /// window or popup on top of it, and of any widget on its layer that egui would hand the
+    /// click to instead.
+    fn aim(&mut self, id: u64, r: &str) -> Result<Pos2, Reply> {
+        let w = self.resolve(id, r)?;
+        let shown = w.shown.intersect(self.window());
+        if w.hidden || !shown.is_positive() {
+            return Err(out_of_view(id, r, &w));
+        }
+        let Some(layer) = w.layer else {
+            return Ok(shown.center());
+        };
+        let on_top = |at: Pos2| self.ctx.layer_id_at(at).unwrap_or_else(LayerId::background);
+        let points = scene::aim_points(shown);
+        let on_layer: Vec<Pos2> = points
+            .into_iter()
+            .filter(|at| on_top(*at) == layer)
+            .collect();
+        if on_layer.is_empty() {
+            return Err(covered(id, r, &w, on_top(shown.center()), &self.latest));
+        }
+        let taker = |at: &Pos2| click_taker(&self.latest, &w, *at);
+        match on_layer.iter().find(|at| taker(at).is_none()) {
+            Some(at) => Ok(*at),
+            None => Err(caught(id, r, &w, taker(&on_layer[0]))),
+        }
+    }
+
+    /// The text field a ref names on the current frame, with the ref.
+    fn field_named(&self, target: &Target) -> Option<(String, Widget)> {
+        let Target::Ref(r) = target else {
+            return None;
+        };
+        let w = self
+            .latest
+            .widget(r)
+            .filter(|w| w.role.ends_with("input"))?;
+        Some((r.clone(), w.clone()))
+    }
+
+    fn has_focus(&self, w: &Widget) -> bool {
+        self.ctx
+            .memory(|m| m.focused())
+            .is_some_and(|f| f.value() == w.id)
+    }
+
+    /// A ref acts on the widget it named at the last read, if that widget still shows the same
+    /// role and words on the current frame.
+    fn resolve(&mut self, id: u64, r: &str) -> Result<Widget, Reply> {
+        let Some(was) = self.known_refs.get(r).cloned() else {
+            return Err(unknown_ref(id, r));
+        };
+        self.step_if_due();
+        let here = self.latest.widget(r);
+        let Some(w) = here.filter(|w| same_widget(w, &was)) else {
+            return Err(ref_gone(id, r, &was, here, &self.latest));
+        };
+        Ok(w.clone())
+    }
+
+    /// Runs the frame the app asked for if it is already due, so what follows sees the screen
+    /// as it is now.
+    fn step_if_due(&mut self) {
+        if self.due().is_some_and(|at| at <= Instant::now()) {
+            self.step();
+        }
+    }
+
+    fn command(
+        &mut self,
+        id: u64,
+        name: &str,
+        args: serde_json::Value,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
+        let Some(command) = self.commands.iter().find(|c| c.name == name) else {
+            let have: Vec<&str> = self.commands.iter().map(|c| c.name.as_str()).collect();
+            return Err(Reply::err(
+                id,
+                ErrorKind::UnknownCommand,
+                format!("no command \"{name}\"; the app has: {}", have.join(", ")),
+            ));
+        };
+        let app = &mut self.app;
+        let result = self
+            .shared
+            .in_app(|| (command.run)(app, args))
+            .map_err(|e| {
+                Reply::err(
+                    id,
+                    ErrorKind::CommandFailed,
+                    format!("command \"{name}\" failed: {e:#}"),
+                )
+            })?;
+        Ok(with_result(
+            self.act(id, Vec::new(), observe, max_ms),
+            result,
+        ))
+    }
+
+    fn wait_for(&mut self, id: u64, wanted: &Wanted, max_ms: u64) -> Result<Reply, Reply> {
+        let end = Instant::now() + Duration::from_millis(max_ms);
+        loop {
+            self.step_if_due();
+            if self.latest.widgets.iter().any(|w| wanted.matches(w)) {
+                let settled = !self.repaint_soon();
+                let s = self.numbered(settled);
+                return Ok(read_reply(id, scene::find(&s, wanted.text), &s));
+            }
+            if Instant::now() >= end {
+                return Err(Reply::err(
+                    id,
+                    ErrorKind::Timeout,
+                    format!("{} after {max_ms} ms", wanted.missing()),
+                ));
+            }
+            self.pace();
+            self.step();
+        }
+    }
+
+    /// A picture of the settled screen, saved or inline, saying which read it follows.
+    fn screenshot(&mut self, id: u64, path: Option<String>) -> Result<Reply, Reply> {
+        let settled = self.settle(DEFAULT_MAX_MS);
+        self.picture_fits().map_err(|e| bad_request(id, e))?;
+        let image = self
+            .picture()
+            .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))?;
+        let reply = match path {
+            Some(path) => save_png(id, &image, path)?,
+            None => inline_png(id, &image)?,
+        };
+        Ok(picture_facts(reply, settled, self.reads))
+    }
+
+    /// Whether the renderer can make a picture of the window at its scale.
+    fn picture_fits(&self) -> Result<(), String> {
+        let px = (self.ctx.content_rect().size() * self.ctx.pixels_per_point()).round();
+        let most = self
+            .frame
+            .wgpu_render_state()
+            .map_or(MIN_TEXTURE_SIDE, |s| {
+                s.device.limits().max_texture_dimension_2d
+            });
+        let fits = |side: f32| (1.0..=most as f32).contains(&side);
+        if !fits(px.x) || !fits(px.y) {
+            return Err(format!(
+                "a picture of {}x{} pixels does not fit: each side must be 1 to {most} pixels. Resize the window first.",
+                px.x, px.y
+            ));
+        }
+        Ok(())
+    }
+
+    /// The last frame as a window shows it.
+    fn picture(&mut self) -> Result<image::RgbaImage, String> {
+        let image = self
+            .renderer
+            .render(&self.ctx, &self.last_output)
+            .map_err(|e| e.to_string())?;
+        Ok(over(
+            image,
+            self.app.clear_color(&self.ctx.global_style().visuals),
+        ))
+    }
+}
+
+/// Sets the next frame's time on each repaint request, and wakes the loop when the request
+/// comes from another thread. The UI thread checks the deadline itself after each frame.
+fn wake_on_repaint(ctx: &egui::Context, deadline: Deadline, tx: Sender<Msg>) {
+    let ui_thread = std::thread::current().id();
+    ctx.set_request_repaint_callback(move |info| {
+        let Some(at) = Instant::now().checked_add(info.delay) else {
+            return;
+        };
+        let mut slot = lock(&deadline);
+        if slot.is_none_or(|old| at < old) {
+            *slot = Some(at);
+        }
+        drop(slot);
+        if std::thread::current().id() != ui_thread {
+            let _ = tx.send(Msg::Wake);
+        }
+    });
+}
+
+/// The GPU renderer pictures come from; a machine with no adapter fails here, at start.
+fn renderer() -> Result<egui_kittest::wgpu::WgpuTestRenderer, String> {
+    let setup = egui_kittest::wgpu::default_wgpu_setup();
+    let instance = pollster::block_on(setup.new_instance());
+    let config = egui_wgpu::WgpuConfiguration {
+        wgpu_setup: setup,
+        ..Default::default()
+    };
+    let state = pollster::block_on(egui_wgpu::RenderState::create(
+        &config,
+        &instance,
+        None,
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ))
+    .map_err(|e| format!("no GPU adapter to draw pictures with: {e}"))?;
+    Ok(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+        state,
+    ))
+}
+
+/// Input a pointer makes: a tooltip waits for the pointer to rest after it.
+fn is_pointer(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::PointerMoved(_)
+            | egui::Event::PointerButton { .. }
+            | egui::Event::MouseWheel { .. }
+    )
+}
+
+/// A window size within the smallest and largest the app allows, as a window manager keeps
+/// it; the smallest wins when the two cross.
+fn fit(size: egui::Vec2, min: Option<egui::Vec2>, max: Option<egui::Vec2>) -> egui::Vec2 {
+    let size = max.map_or(size, |m| size.min(m));
+    min.map_or(size, |m| size.max(m))
+}
+
+/// Why a resize took another size than the one asked for.
+fn kept_note(asked: egui::Vec2, got: egui::Vec2) -> String {
+    let limit = match got.x > asked.x || got.y > asked.y {
+        true => "smallest",
+        false => "largest",
+    };
+    format!(
+        "the app sets a {limit} window size, so the window is {:.0}x{:.0}, not {:.0}x{:.0}",
+        got.x, got.y, asked.x, asked.y
+    )
+}
+
+/// The words of widgets `seen` that showed and went since the read `last`: neither their ref
+/// nor a widget of their role at their place is on `now` or `last`. A label that changed words
+/// in place, or a row scrolled away, has not gone. When most of the refs changed, as with a
+/// new page or language, what passed in between is no toast, so the list is empty.
+fn gone_between(seen: &HashMap<u64, Seen>, now: &Scene, last: &Scene) -> Vec<String> {
+    let kept: HashSet<&str> = last.widgets.iter().map(|w| w.r#ref.as_str()).collect();
+    let stayed = now
+        .widgets
+        .iter()
+        .filter(|w| kept.contains(w.r#ref.as_str()))
+        .count();
+    if 2 * stayed < now.widgets.len() {
+        return Vec::new();
+    }
+    let shown = || now.widgets.iter().chain(&last.widgets);
+    let refs: HashSet<&str> = shown().map(|w| w.r#ref.as_str()).collect();
+    let places: HashSet<u64> = shown().map(place).collect();
+    let mut gone: Vec<String> = seen
+        .iter()
+        .filter(|(p, seen)| !places.contains(p) && !refs.contains(seen.r#ref.as_str()))
+        .map(|(_, seen)| seen.name.clone())
+        .collect();
+    gone.sort();
+    gone.dedup();
+    gone
+}
+
+/// Where a widget sits and what it is, as one number. Two frames of a label whose words
+/// change share it.
+fn place(w: &Widget) -> u64 {
+    let r = w.rect;
+    let mut h = ahash::AHasher::default();
+    w.role.hash(&mut h);
+    [r.min.x, r.min.y, r.max.x, r.max.y]
+        .map(|v| v.round() as i32)
+        .hash(&mut h);
+    h.finish()
+}
+
+/// A repaint cause as its file name, line, and reason; never the build machine's full path.
+fn cause_text(c: &egui::RepaintCause) -> String {
+    let file = std::path::Path::new(c.file)
+        .file_name()
+        .map_or_else(|| c.file.into(), |n| n.to_string_lossy());
+    if c.reason.is_empty() {
+        return format!("{file}:{}", c.line);
+    }
+    format!("{file}:{} {}", c.line, c.reason)
+}
+
+fn bad_request(id: u64, text: impl Into<String>) -> Reply {
+    Reply::err(id, ErrorKind::BadRequest, text)
+}
+
+fn status(s: &Scene) -> String {
+    let state = match (&s.header.settled, &s.header.moving_cause) {
+        (true, _) => "settled".to_owned(),
+        (false, Some(cause)) => format!("moving ({cause})"),
+        (false, None) => "moving".to_owned(),
+    };
+    format!("ok · scene {} · {state}", s.header.number)
+}
+
+fn read_reply(id: u64, text: String, s: &Scene) -> Reply {
+    Reply {
+        data: Some(json!({ "scene": s.header.number, "settled": s.header.settled })),
+        ..Reply::ok(id, text)
+    }
+}
+
+/// What a wait looks for: words, and the role and the box they must show in.
+struct Wanted<'a> {
+    text: &'a str,
+    role: Option<&'a str>,
+    region: Option<Rect>,
+}
+
+impl Wanted<'_> {
+    /// A shown widget that draws something, whose words or value hold the text, case
+    /// ignored, with the role and in the box asked for. Every drawn word is some widget's.
+    fn matches(&self, w: &Widget) -> bool {
+        let holds = [&w.name, &w.value]
+            .iter()
+            .any(|v| scene::holds_words(v, self.text));
+        holds
+            && !w.hidden
+            && !w.unpainted
+            && self.role.is_none_or(|r| w.role == r)
+            && self.region.is_none_or(|g| w.lies_in(g))
+    }
+
+    /// What no widget showed, in words.
+    fn missing(&self) -> String {
+        let what = self.role.unwrap_or("widget");
+        let place = self
+            .region
+            .map(|g| {
+                format!(
+                    " in [{:.0}, {:.0}, {:.0}, {:.0}]",
+                    g.min.x,
+                    g.min.y,
+                    g.width(),
+                    g.height()
+                )
+            })
+            .unwrap_or_default();
+        format!("no shown {what}{place} held \"{}\"", self.text)
+    }
+}
+
+/// Whether a widget is still the one a ref named: the same role and words, or for an id the
+/// app chose, the same role and id, whatever its words now.
+fn same_widget(w: &Widget, was: &Widget) -> bool {
+    let named = w.named_id && was.named_id && w.id == was.id;
+    w.role == was.role && (w.name == was.name || named)
+}
+
+fn unknown_ref(id: u64, r: &str) -> Reply {
+    bad_request(
+        id,
+        format!("no scene so far has shown ref {r}; read the scene and use a ref from it"),
+    )
+}
+
+fn out_of_view(id: u64, r: &str, w: &Widget) -> Reply {
+    bad_request(
+        id,
+        format!(
+            "{r} {} \"{}\" is out of view; scroll or resize first",
+            w.role, w.name
+        ),
+    )
+}
+
+fn disabled(id: u64, r: &str, w: &Widget) -> Reply {
+    bad_request(
+        id,
+        format!(
+            "{r} {} \"{}\" is disabled, so a click would do nothing; none was sent. Enable it first, or read the screen for why it is off",
+            w.role, w.name
+        ),
+    )
+}
+
+/// A click on text field `r` at `at` left it without focus, so typing went nowhere: say what
+/// shows of it, or that it takes no input.
+fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2) -> Reply {
+    let why = match (w.is_disabled(), w.shown == w.rect) {
+        (true, _) => "It is disabled.".to_owned(),
+        (false, false) => format!(
+            "Only y{:.0}-{:.0} of its y{:.0}-{:.0} shows, cut by its list or panel; scroll it into view and type again.",
+            w.shown.min.y, w.shown.max.y, w.rect.min.y, w.rect.max.y
+        ),
+        (false, true) => {
+            "It shows whole, so it takes no typing, like a read-only field.".to_owned()
+        }
+    };
+    bad_request(
+        id,
+        format!(
+            "{r} {} \"{}\" took no focus from a click at {:.0},{:.0}, so nothing was typed. {why}",
+            w.role, w.name, at.x, at.y
+        ),
+    )
+}
+
+/// Ref `r` lies under another layer at every point tried: a window or a popup.
+fn covered(id: u64, r: &str, w: &Widget, top: LayerId, now: &Scene) -> Reply {
+    let over = now
+        .widgets
+        .iter()
+        .find(|o| o.role == "window" && o.layer == Some(top))
+        .map_or("a window or popup".to_owned(), |o| {
+            format!("window \"{}\" ({})", o.name, o.r#ref)
+        });
+    bad_request(
+        id,
+        format!(
+            "{r} {} \"{}\" is covered by {over}; a click there would land on it. Move or close it first.",
+            w.role, w.name
+        ),
+    )
+}
+
+/// The widget egui hands a click at `at` to instead of `w`: one on its layer, added after it,
+/// that takes clicks and holds the point, like a control or words the reader may select.
+fn click_taker<'a>(now: &'a Scene, w: &Widget, at: Pos2) -> Option<&'a Widget> {
+    let takes = |o: &Widget| o.clickable || o.takes_click;
+    now.widgets
+        .iter()
+        .filter(|o| takes(o) && !o.hidden && !o.is_disabled() && o.layer == w.layer)
+        .filter(|o| o.hit_order.zip(w.hit_order).is_some_and(|(a, b)| a > b))
+        .filter(|o| o.shown.contains(at))
+        .max_by_key(|o| o.hit_order)
+}
+
+/// Ref `r` lies under a widget that takes the click at every point tried. When that widget
+/// lies inside `r`, `r` names a list or another box that holds what takes the clicks.
+fn caught(id: u64, r: &str, w: &Widget, taker: Option<&Widget>) -> Reply {
+    let holds =
+        |o: &&Widget| o.rect.area() < w.rect.area() && w.rect.expand(1.0).contains_rect(o.rect);
+    if let Some(o) = taker.filter(holds) {
+        return bad_request(
+            id,
+            format!(
+                "{r} {} \"{}\" names a list or other box whose rows take the click at every point tried, like {} {} \"{}\"; a click there would land on a row, not on {r}. To act on a row, click a row in it",
+                w.role, w.name, o.r#ref, o.role, o.name
+            ),
+        );
+    }
+    let by = taker.map_or("another widget".to_owned(), |o| {
+        let drawn = match o.unpainted {
+            true => ", which draws nothing",
+            false => "",
+        };
+        format!("{} {} \"{}\"{drawn}", o.r#ref, o.role, o.name)
+    });
+    bad_request(
+        id,
+        format!(
+            "{r} {} \"{}\" lies under {by}, added later on its layer, so it takes the click at every point tried. A click there would land on it, not on {r}.",
+            w.role, w.name
+        ),
+    )
+}
+
+/// Why ref `r` no longer acts: what it was, what it names now, and the refs that show its
+/// role and words on the frame `now`.
+fn ref_gone(id: u64, r: &str, was: &Widget, here: Option<&Widget>, now: &Scene) -> Reply {
+    let same: Vec<String> = now
+        .widgets
+        .iter()
+        .filter(|w| same_widget(w, was))
+        .map(|w| w.r#ref.clone())
+        .collect();
+    let names = here.map_or("nothing".to_owned(), |w| {
+        format!("{} \"{}\"", w.role, w.name)
+    });
+    let listed = if same.is_empty() {
+        "none".to_owned()
+    } else {
+        same.join(", ")
+    };
+    let text = format!(
+        "{r} was {} \"{}\" and now names {names}. Refs with the same words: {listed}. Read the scene again.",
+        was.role, was.name,
+    );
+    Reply {
+        data: Some(json!({ "same_words": same })),
+        ..Reply::err(id, ErrorKind::RefGone, text)
+    }
+}
+
+/// A reply with a note on a line before its text.
+fn with_note(mut reply: Reply, note: &str) -> Reply {
+    reply.text = format!("{note}\n{}", reply.text);
+    reply
+}
+
+/// An action's reply with a command's result before its text and inside its data.
+fn with_result(mut reply: Reply, result: serde_json::Value) -> Reply {
+    reply.text = format!("{}\n{}", json!({ "result": result }), reply.text);
+    if let Some(serde_json::Value::Object(data)) = &mut reply.data {
+        data.insert("result".into(), result);
+    }
+    reply
+}
+
+/// Window commands go to the journal, the root window's bare and any other's with its id.
+fn journal_viewport_commands(
+    viewports: &BTreeMap<egui::ViewportId, egui::ViewportOutput>,
+    journal: &mut Journal,
+) {
+    for (id, viewport) in viewports {
+        for command in &viewport.commands {
+            let text = if *id == egui::ViewportId::ROOT {
+                format!("{command:?}")
+            } else {
+                format!("{id:?} {command:?}")
+            };
+            journal.push("viewport", text);
+        }
+    }
+}
+
+fn save_png(id: u64, image: &image::RgbaImage, path: String) -> Result<Reply, Reply> {
+    let (w, h) = image.dimensions();
+    image
+        .save_with_format(&path, image::ImageFormat::Png)
+        .map_err(|e| Reply::err(id, ErrorKind::Io, format!("could not save {path}: {e}")))?;
+    Ok(Reply {
+        data: Some(json!({ "path": path })),
+        ..Reply::ok(id, format!("saved {path} ({w}x{h} px)"))
+    })
+}
+
+fn inline_png(id: u64, image: &image::RgbaImage) -> Result<Reply, Reply> {
+    let (w, h) = image.dimensions();
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| {
+            Reply::err(
+                id,
+                ErrorKind::Io,
+                format!("could not encode the picture: {e}"),
+            )
+        })?;
+    let data = json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(&png) });
+    Ok(Reply {
+        data: Some(data),
+        ..Reply::ok(id, format!("{w}x{h} px PNG, {} bytes", png.len()))
+    })
+}
+
+/// Says in a picture's reply whether the screen had settled and which read it follows.
+fn picture_facts(mut reply: Reply, settled: bool, after_scene: u64) -> Reply {
+    let state = if settled { "settled" } else { "moving" };
+    reply.text = format!("{} · {state} · after scene {after_scene}", reply.text);
+    if let Some(serde_json::Value::Object(data)) = &mut reply.data {
+        data.insert("settled".into(), json!(settled));
+        data.insert("after_scene".into(), json!(after_scene));
+    }
+    reply
+}
+
+/// The picture laid over the app's clear colour, as a window shows it. The renderer clears
+/// to transparent and writes premultiplied colour.
+fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
+    for px in image.pixels_mut() {
+        let rest = 1.0 - f32::from(px[3]) / 255.0;
+        for (c, base) in px.0.iter_mut().zip(clear) {
+            *c = (f32::from(*c) + base * 255.0 * rest)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transparent_picture_takes_the_clear_colour() {
+        let mut image = image::RgbaImage::new(2, 1);
+        image.put_pixel(1, 0, image::Rgba([10, 20, 30, 255]));
+        let out = over(image, [1.0, 0.5, 0.0, 1.0]);
+        assert_eq!(out.get_pixel(0, 0).0, [255, 128, 0, 255]);
+        assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn a_command_result_leads_the_text_and_joins_the_data() {
+        let s = Scene::default();
+        let reply = with_result(read_reply(3, "diff".into(), &s), json!({ "tasks": 2 }));
+        assert_eq!(reply.text, "{\"result\":{\"tasks\":2}}\ndiff");
+        let data = reply.data.expect("data");
+        assert_eq!(data["result"]["tasks"], 2);
+        assert_eq!(data["scene"], 0);
+    }
+
+    #[test]
+    fn a_window_keeps_within_the_apps_limits() {
+        let (min, max) = (
+            Some(egui::vec2(300.0, 200.0)),
+            Some(egui::vec2(800.0, 600.0)),
+        );
+        let fitted = |w, h| fit(egui::vec2(w, h), min, max);
+        assert_eq!(fitted(100.0, 400.0), egui::vec2(300.0, 400.0));
+        assert_eq!(fitted(900.0, 100.0), egui::vec2(800.0, 200.0));
+        assert_eq!(
+            fit(egui::vec2(50.0, 50.0), None, None),
+            egui::vec2(50.0, 50.0)
+        );
+        let note = kept_note(egui::vec2(100.0, 400.0), egui::vec2(300.0, 400.0));
+        assert!(
+            note.contains("smallest") && note.contains("300x400, not 100x400"),
+            "{note}"
+        );
+        assert!(kept_note(egui::vec2(900.0, 10.0), egui::vec2(800.0, 10.0)).contains("largest"));
+    }
+
+    #[test]
+    fn a_repaint_cause_names_its_file_without_the_build_machines_path() {
+        let cause = egui::RepaintCause {
+            file: "/home/someone/.cargo/registry/src/egui-0.38.0/src/context.rs",
+            line: 591,
+            reason: "".into(),
+        };
+        assert_eq!(cause_text(&cause), "context.rs:591");
+        let cause = egui::RepaintCause {
+            reason: "animation".into(),
+            ..cause
+        };
+        assert_eq!(cause_text(&cause), "context.rs:591 animation");
+    }
+
+    #[test]
+    fn the_status_line_says_settled_or_why_it_moves() {
+        let mut s = Scene::default();
+        s.header.number = 4;
+        s.header.settled = true;
+        assert_eq!(status(&s), "ok · scene 4 · settled");
+        s.header.settled = false;
+        assert_eq!(status(&s), "ok · scene 4 · moving");
+        s.header.moving_cause = Some("animation".into());
+        assert_eq!(status(&s), "ok · scene 4 · moving (animation)");
+    }
+
+    fn label(name: &str, y: f32) -> Widget {
+        let rect = Rect::from_min_size(egui::pos2(8.0, y), egui::vec2(60.0, 14.0));
+        Widget {
+            r#ref: format!("w{name}"),
+            id: 0,
+            role: "label".into(),
+            name: name.into(),
+            value: String::new(),
+            elided: None,
+            rect,
+            shown: rect,
+            hidden: false,
+            clickable: false,
+            state: String::new(),
+            container: String::new(),
+            viewport: None,
+            pane: None,
+            layer: None,
+            covered: false,
+            unpainted: false,
+            hit_order: None,
+            named_id: false,
+            row_box: None,
+            takes_click: false,
+        }
+    }
+
+    fn page(names: &[&str]) -> Scene {
+        Scene {
+            widgets: names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| label(n, 20.0 * i as f32))
+                .collect(),
+            ..Scene::default()
+        }
+    }
+
+    fn seen(widgets: &[Widget]) -> HashMap<u64, Seen> {
+        widgets
+            .iter()
+            .map(|w| {
+                let seen = Seen {
+                    r#ref: w.r#ref.clone(),
+                    name: w.name.clone(),
+                };
+                (place(w), seen)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_ref_under_an_app_id_still_acts_once_its_words_change() {
+        let was = label("Atrás", 10.0);
+        let now = label("Back", 10.0);
+        assert!(!same_widget(&now, &was), "words alone name it");
+        let named = |w: Widget| Widget {
+            id: 7,
+            named_id: true,
+            ..w
+        };
+        assert!(same_widget(&named(now.clone()), &named(was.clone())));
+        let other = Widget {
+            id: 8,
+            ..named(now)
+        };
+        assert!(!same_widget(&other, &named(was)), "another widget");
+    }
+
+    #[test]
+    fn words_that_came_and_went_list_until_the_whole_page_changes() {
+        let before = page(&["Home", "Rent", "Food"]);
+        let toast = label("Saved", 200.0);
+        let mut shown = before.widgets.clone();
+        shown.push(toast);
+        assert_eq!(gone_between(&seen(&shown), &before, &before), ["Saved"]);
+        let mut other = page(&["Settings", "Language", "Theme"]);
+        for w in &mut other.widgets {
+            w.rect = w.rect.translate(egui::vec2(0.0, 7.0));
+        }
+        let mut passing = shown.clone();
+        passing.extend(
+            page(&["Ajustes", "Idioma", "Tema"])
+                .widgets
+                .into_iter()
+                .map(|mut w| {
+                    w.rect = w.rect.translate(egui::vec2(3.0, 0.0));
+                    w
+                }),
+        );
+        assert!(
+            gone_between(&seen(&passing), &other, &before).is_empty(),
+            "a page-wide change leaves no list of what passed"
+        );
+    }
+}

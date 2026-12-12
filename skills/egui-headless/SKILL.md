@@ -1,0 +1,53 @@
+---
+name: egui-headless
+description: Test an egui or eframe app off screen with the egui-headless MCP tools. Read the screen as text rows with refs, click and type by ref, check layout flags. Use when asked to test the UI, check the screen, try a change in the app, find layout faults, or run an egui app headless.
+---
+
+# Test an egui app with egui-headless
+
+The `egui-headless` MCP tools run the app with no window. The screen comes back as text. The app must call `egui_headless::wanted()` in its `main`; see the repo's README.
+
+## The loop
+
+1. `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. On `building`, call it again with the same arguments.
+2. `app_commands`, then `app_command {"name": "seed", "args": {"n": 20}}` to load data, if the app has such a command.
+3. `ui_scene` once. Learn the refs: `w33gpkw:button "Delete"`. A ref is `w` plus six letters or digits.
+4. Act by ref: `ui_click {"ref": "w33gpkw"}`, `ui_type_text {"ref": "...", "text": "..."}`, `ui_press_key {"key": "Enter"}`. Each returns a diff: `+` new, `-` gone, `~` changed.
+5. Check the diff did what the change should do. Check `! new` flag lines.
+6. After a click that starts slow work: `ui_wait_for {"text": "Saved", "max_ms": 5000}`.
+7. `ui_find {"text": "..."}` for later reads. It is the cheapest, and it reaches rows scrolled out of view.
+8. `app_stop`.
+
+## Spend fewer turns
+
+Each call is a turn, and each turn reads the whole talk again. Fewer calls save more than shorter replies.
+
+- Put steps that go together in one `ui_batch`: a Tab walk, fill and submit, open then check then close. Steps before the last read nothing; one reply comes back. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`. A whole scene is about 900 tokens on a small app and 3,900 on a busy page.
+- `most of the page changed: 4 new, 89 gone` is a summary: the diff would have run longer than the scene. It keeps focus, the first new rows, and every new flag. Read the part you need next.
+- A picture costs about 1,300 tokens at 1280x780. Take one for color, icons, chart shapes, or a last proof. Never take one to read words the scene gives. `{"path": "shot.png"}` saves it with no image tokens.
+
+## Rules of thumb
+
+- A wrong number looks fine to the flags. Work out what a count or total should be and compare.
+- A diff covers all since the last `ui_scene` or diff. `ui_find` and `observe: "none"` leave that start alone.
+- `(hidden)` rows are scrolled out. Scroll first: `ui_scroll {"ref": "...", "dy": -300}`. A click on a hidden, covered, or disabled ref is refused.
+- After `ui_press_key`, the `focus` line names the widget the next key reaches.
+- New words make a new ref. After a change, take refs from the diff, not from memory.
+- A batch: `{"steps": [{"tool": "ui_type_text", "ref": "...", "text": "Milk"}, {"tool": "ui_press_key", "key": "Enter"}]}`. `app` and `observe` go on the batch, not a step.
+
+## Errors
+
+Each failure starts with its kind.
+
+| Kind | Do |
+|---|---|
+| `ref_gone` | Read the scene again, or use a ref the words list |
+| `bad_request` | Read the words: scroll, resize, close a window, or use a ref from a scene |
+| `bad_args` | Fix the argument the words name |
+| `ui_blocked` | `running`: wait, then read; do not send again. `dropped`: send again after a read answers |
+| `timeout` | The words never showed in `max_ms` (at most 60000) |
+| `exited`, `panicked` | Read the stderr tail; `app_log` has more |
+| `no_app`, `building` | `app_start`, or call it again |
+
+The full guide: `docs/agent-guide.md` in the egui-headless repo.
