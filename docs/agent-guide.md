@@ -144,7 +144,16 @@ A control's ref takes in its row's words when they sit in its own row, like the 
 
 A widget that draws nothing you can see, like a button faded out or drawn wholly transparent until its row is hovered, is left out of the rows, with a note that counts them. `ui_find` lists it as `unpainted`. Hover its row, and the diff shows it come. A box laid over a row only to take its clicks draws nothing too. When it lies over a control, `COVERED` says so, and a click on that control's ref is refused, since the box would take it.
 
-A list that lays out only the rows in view says so: `(the list at y19-119 runs on 21886 pt below with nothing laid out; rows there may show only once scrolled into view)`. `ui_find` cannot reach those rows; scroll, then find again.
+A label set to take clicks, with `Label::sense(Sense::click())`, gets a ref like any control. Marks that draw nothing, like a zero-width space, are left out of the words.
+
+A row scrolled out of its list stays out of the scene; the list gets a note instead, and `ui_find` still reaches the row, marked `hidden`:
+
+```
+(31 more rows below the list at y86-306; scroll or use find)
+y456 | wi24i4n:checkbox ""(on,hidden) @8-28 | label "Water plants 3"(hidden) @36-120 | label "Home"(hidden) @128-163 | label "urgent"(hidden) @171-210 | wsw4mnm:button "Delete"(hidden) @218-273
+```
+
+A list that lays out only the rows in view, like one drawn with `ScrollArea::show_rows`, says so: `(the list at y19-119 runs on 21886 pt below with nothing laid out; rows there may show only once scrolled into view)`. `ui_find` cannot reach those rows; scroll, then find again.
 
 `ui_scene` can narrow what it returns:
 
@@ -200,6 +209,8 @@ For the rows, read ui_scene; narrow it with root or region, or use ui_find.
 
 The summary keeps the counts, the cursor, focus, and seen lines, the first three rows that came or changed, and every `! new` flag. The next diff runs from this read. For the rest, read the part you need with `ui_find` or `region`, or the whole `ui_scene`.
 
+A diff of 1,000 characters or less, or one shorter than the whole scene, always comes back in full. On the demo, the summary cut four page swaps from about 22,000 characters to about 5,500.
+
 ## Flags
 
 | Flag | What it means | What to do |
@@ -216,6 +227,8 @@ The summary keeps the counts, the cursor, focus, and seen lines, the first three
 | `PLACEHOLDER` | Leftover text like "Lorem" or "TODO:" | Replace it |
 
 Each flag is `error`, `warn`, or `note`. Notes are often fine.
+
+Disabled widgets, and words drawn on them, skip the contrast check, the same way the WCAG contrast rules do.
 
 ## Errors
 
@@ -238,7 +251,14 @@ Every failed call starts with a kind, then words. The words say what happened an
 | `bad_token` | Wrong token on the wire | Read the token from the ready file again |
 | `io` | The connection broke | `app_list` to see the state; start the app again |
 
-A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
+Two refusals, word for word:
+
+```
+bad_request: wsw4mnm button "Delete" is out of view; scroll or resize first
+bad_request: w5ri568 button "Add" is disabled, so a click would do nothing; none was sent. Enable it first, or read the screen for why it is off
+```
+
+Each action and read waits for the screen to settle, up to `max_ms` (default 1500). A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
 
 ## What the scene cannot see
 
@@ -248,6 +268,7 @@ A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
 - **Extra windows.** They draw inside the main window.
 - **Loading images.** They show as blank.
 - **Retina wrapping.** Text wraps as on a 1x screen.
+- **glow apps.** `egui-headless` draws with wgpu. Apps that rely on the glow renderer wait for a later release.
 
 When the scene cannot answer, take a picture. `ui_screenshot` returns the image. `ui_screenshot {"path": "shot.png"}` saves it instead and costs no image tokens.
 
@@ -282,3 +303,94 @@ Tips:
 - `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
 - `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
 - Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.
+- `app_start` waits up to `wait_s` seconds (default 60). A first `cargo run` can take longer; then it returns `building`.
+- `ui_find` ignores case, reads any run of spaces or line breaks as one space, and skips marks that draw nothing.
+- Links the app opens go to the log. Your browser stays shut.
+- When the app stops, its `main` returns as it would after a window closes. eframe's `save` and `on_exit` do not run.
+
+## Setup for other clients
+
+`claude mcp add egui-headless -- egui-headless-mcp` adds the server to Claude Code. For other MCP clients, add this to their server list:
+
+```json
+{
+  "mcpServers": {
+    "egui-headless": { "command": "egui-headless-mcp" }
+  }
+}
+```
+
+The skill in `skills/egui-headless` teaches Claude Code the testing loop. From a clone of the repo:
+
+```sh
+mkdir -p ~/.claude/skills && cp -r skills/egui-headless ~/.claude/skills/
+```
+
+If the app sets a smallest or largest window in its `NativeOptions`, hand the same viewport over, so a resize keeps to it: `.viewport(native_options.viewport.clone())`.
+
+## The demo
+
+The demo is a small to-do app in `crates/egui-headless/examples/demo.rs`. It has two commands: `seed` (`{"n": 5}` adds 5 sample tasks; every fourth is done) and `clear`.
+
+```sh
+cargo run --example demo        # in a window
+```
+
+From the repo root, start it off screen with `app_start {"command": "cargo", "args": ["run", "--example", "demo"], "size": [640, 480]}`. Add `"cwd"` when the server runs somewhere else.
+
+The demo has planted faults to find:
+
+| Fault | How it shows |
+|---|---|
+| The open count includes done tasks | Tick a task's box. The count stays the same. No flag catches this; you check the number |
+| The footer is too faint | `LOW_CONTRAST` on every scene |
+| The task boxes have no names | `UNLABELLED` on each task's box |
+| A task name over 30 letters sits too low | `MISALIGNED`, like "Call the bank about the card fee" after `seed` |
+
+The repo's own end-to-end test drives the demo through the MCP server:
+
+```sh
+EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored demo
+```
+
+## Without an MCP client
+
+**Over the server's stdio.** `egui-headless-mcp` speaks JSON-RPC, one JSON object per line. Send `initialize`, then `notifications/initialized`, then one `tools/call` per tool:
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "me", "version": "0"}}}
+{"jsonrpc": "2.0", "method": "notifications/initialized"}
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "app_start", "arguments": {"command": "cargo", "args": ["run", "--example", "demo"], "size": [640, 480]}}}
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ui_scene", "arguments": {}}}
+```
+
+Each answer is one line with the same `id`. The text is in `result.content[0].text`. A failure sets `result.isError` to `true`.
+
+- Wait for each answer before you send the next call. The server runs calls side by side, so a `ui_scene` sent before `app_start` answers finds no app.
+- Keep the server's stdin open until you are done. When it closes, the server stops its apps and quits.
+
+**Straight to the app.** Start the app yourself:
+
+```sh
+EGUI_HEADLESS=1 EGUI_HEADLESS_READY=/tmp/demo-ready.json EGUI_HEADLESS_SIZE=640x480 cargo run --example demo
+```
+
+Keep the app's stdin open; it quits when stdin closes. Once the port is open, the app writes the ready file:
+
+```json
+{"egui_headless":1,"addr":"127.0.0.1:61234","token":"c767fc6fa79e1683c6c33cce30b42fb8","pid":79219,"app":"demo"}
+```
+
+Connect to `addr` over TCP. Send one JSON line per request, with the token, an `id`, and an `op`. Each answer is one line with the same `id`:
+
+```
+→ {"token": "c767…", "id": 1, "op": "scene"}
+← {"id":1,"ok":true,"text":"scene 1 · 640x480 @1x · settled ...","data":{"scene":1,"settled":true}}
+→ {"token": "c767…", "id": 2, "op": "click", "target": {"ref": "wkrwas4"}}
+→ {"token": "c767…", "id": 3, "op": "click", "target": {"point": [80, 18]}, "observe": "none"}
+→ {"token": "c767…", "id": 4, "op": "type_text", "target": {"ref": "wbmdcxp"}, "text": "Pay rent"}
+→ {"token": "c767…", "id": 5, "op": "press_key", "key": "Enter"}
+→ {"token": "c767…", "id": 6, "op": "command", "name": "seed", "args": {"n": 3}}
+```
+
+The ops are `info`, `scene`, `find`, `click`, `hover`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
