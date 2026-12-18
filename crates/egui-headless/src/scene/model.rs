@@ -1091,11 +1091,14 @@ const FADE_RATIO: u16 = 2;
 /// Marks each run whose every section is see-through in a colour some section shows at least
 /// [`FADE_RATIO`] times as solid. Call it only while the pointer rests on the window.
 fn mark_faded(texts: &mut [TextRun]) {
-    let inks: Vec<[u8; 4]> = texts
+    // A page draws its words in a few colours: compare against each once.
+    let mut inks: Vec<[u8; 4]> = texts
         .iter()
         .flat_map(|t| &t.sections)
         .map(|c| c.color.to_srgba_unmultiplied())
         .collect();
+    inks.sort_unstable();
+    inks.dedup();
     let faded = |c: &Section| {
         let [r, g, b, a] = c.color.to_srgba_unmultiplied();
         let same = |x: u8, y: u8| x.abs_diff(y) <= 2;
