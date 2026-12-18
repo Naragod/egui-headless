@@ -2161,6 +2161,21 @@ fn long_words_cut_in_view_and_match_whole() {
         find(&s, "tail-word").contains("[...]"),
         "matching reads the whole words"
     );
+    let full = Filter {
+        full: true,
+        ..Filter::default()
+    };
+    for whole in [
+        rows_in(&s, full.clone()),
+        write(&s, Format::Table, &full),
+        find_with(&s, "tail-word", true),
+    ] {
+        let row = whole.lines().find(|l| l.contains("tail-word"));
+        assert!(
+            row.is_some_and(|r| !r.contains("[...]")),
+            "full prints the words whole: {whole}"
+        );
+    }
 }
 
 #[test]

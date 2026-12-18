@@ -46,8 +46,8 @@ pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
     };
     let kept: Vec<&Widget> = s.widgets.iter().filter(|w| keep(w)).collect();
     let body = match format {
-        Format::Rows => rows(&kept),
-        Format::Table => table(&kept),
+        Format::Rows => rows(&kept, filter.full),
+        Format::Table => table(&kept, filter.full),
     };
     out.push_str(&body);
     out.push_str(&hidden_notes(s, root, filter.region));
@@ -70,13 +70,18 @@ fn kept_flags<'a>(s: &'a Scene, filter: &Filter, kept: &[&Widget], whole: bool) 
 /// The rows that hold `text` in their words, values, or refs, case ignored, hidden widgets
 /// included and marked.
 pub fn find(s: &Scene, text: &str) -> String {
+    find_with(s, text, false)
+}
+
+/// [`find`]; with `full`, long words print whole rather than cut at [`MAX_WORDS`].
+pub fn find_with(s: &Scene, text: &str, full: bool) -> String {
     let hit =
         |w: &Widget| w.r#ref == text || [&w.name, &w.value].iter().any(|v| holds_words(v, text));
     let all: Vec<&Widget> = s.widgets.iter().collect();
     let hits: Vec<String> = row_groups(&all)
         .iter()
         .filter(|g| g.iter().any(|w| hit(w)))
-        .map(|g| row_line(g, |w| w.hidden))
+        .map(|g| row_line(g, |w| w.hidden, full))
         .collect();
     let mut out = header(s, true);
     if hits.is_empty() {
@@ -196,7 +201,7 @@ fn summary(changes: &Changes, notes: &[String]) -> String {
         out.push_str("first new or changed rows:\n");
     }
     for g in groups.iter().take(SUMMARY_ROWS) {
-        let _ = writeln!(out, "{}", cut_row(row_line(g, |_| false)));
+        let _ = writeln!(out, "{}", cut_row(row_line(g, |_| false, false)));
     }
     out
 }
@@ -447,8 +452,17 @@ fn quoted_list(items: &[String]) -> String {
 /// end a quote, a cell, or a line. Marks that draw nothing drop; an icon font's private
 /// glyph prints as its code, so an icon never reads as empty words.
 pub(super) fn words(text: &str) -> String {
+    words_in(text, false)
+}
+
+/// [`words`]; with `full`, never cut.
+fn words_in(text: &str, full: bool) -> String {
+    let most = match full {
+        true => usize::MAX,
+        false => MAX_WORDS,
+    };
     let mut out = String::with_capacity(text.len());
-    for c in text.chars().filter(|c| !is_zero_width(*c)).take(MAX_WORDS) {
+    for c in text.chars().filter(|c| !is_zero_width(*c)).take(most) {
         match c {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
@@ -464,7 +478,7 @@ pub(super) fn words(text: &str) -> String {
     if text
         .chars()
         .filter(|c| !is_zero_width(*c))
-        .nth(MAX_WORDS)
+        .nth(most)
         .is_some()
     {
         out.push_str("[...]");
@@ -511,7 +525,7 @@ fn inside(w: &Widget, root: &Widget) -> bool {
 }
 
 /// Shown widgets carry a ref when they act; text reads by its words alone.
-fn cell(w: &Widget, mark_hidden: bool) -> String {
+fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
     let id = match (w.clickable, w.role.as_str()) {
         (false, "label" | "text") => String::new(),
         _ => format!("{}:", w.r#ref),
@@ -523,8 +537,8 @@ fn cell(w: &Widget, mark_hidden: bool) -> String {
     format!(
         "{id}{}{size} \"{}\"{}{} @{:.0}-{:.0}",
         w.role,
-        words(shown_words(w)),
-        value_part(w),
+        words_in(shown_words(w), full),
+        value_in(w, full),
         state_part(w, mark_hidden),
         w.rect.min.x,
         w.rect.max.x
@@ -538,9 +552,14 @@ fn shown_words(w: &Widget) -> &str {
 
 /// ` ="value"` when the widget holds a value other than its words.
 fn value_part(w: &Widget) -> String {
+    value_in(w, false)
+}
+
+/// [`value_part`]; with `full`, a long value prints whole.
+fn value_in(w: &Widget, full: bool) -> String {
     match w.value.is_empty() || w.value == w.name {
         true => String::new(),
-        false => format!(" =\"{}\"", words(&w.value)),
+        false => format!(" =\"{}\"", words_in(&w.value, full)),
     }
 }
 
@@ -625,19 +644,19 @@ fn top_of(g: &[&Widget]) -> f32 {
     g.iter().map(|w| w.rect.min.y).fold(f32::INFINITY, f32::min)
 }
 
-fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool) -> String {
-    let cells: Vec<String> = g.iter().map(|w| cell(w, mark_hidden(w))).collect();
+fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool, full: bool) -> String {
+    let cells: Vec<String> = g.iter().map(|w| cell(w, mark_hidden(w), full)).collect();
     format!("y{:.0} | {}", top_of(g), cells.join(" | "))
 }
 
-fn rows(ws: &[&Widget]) -> String {
+fn rows(ws: &[&Widget], full: bool) -> String {
     row_groups(ws)
         .iter()
-        .map(|g| row_line(g, |_| false) + "\n")
+        .map(|g| row_line(g, |_| false, full) + "\n")
         .collect()
 }
 
-fn table(ws: &[&Widget]) -> String {
+fn table(ws: &[&Widget], full: bool) -> String {
     let mut out = String::from("ref\trole\twords\tvalue\tx\ty\tw\th\tstate\tin\n");
     for w in ws {
         let container = match w.container.is_empty() {
@@ -650,23 +669,23 @@ fn table(ws: &[&Widget]) -> String {
             "{}\t{}\t{}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{}\t{container}",
             w.r#ref,
             w.role,
-            dash(shown_words(w)),
-            dash(&w.value),
+            dash(shown_words(w), full),
+            dash(&w.value, full),
             r.min.x,
             r.min.y,
             r.width(),
             r.height(),
-            dash(&states(w, false).join(","))
+            dash(&states(w, false).join(","), false)
         );
     }
     out
 }
 
 /// An empty cell reads `-`.
-fn dash(v: &str) -> String {
+fn dash(v: &str, full: bool) -> String {
     match v.is_empty() {
         true => "-".to_owned(),
-        false => words(v),
+        false => words_in(v, full),
     }
 }
 

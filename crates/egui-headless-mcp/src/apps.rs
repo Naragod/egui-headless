@@ -777,6 +777,7 @@ mod tests {
             root: None,
             region: None,
             min_severity: Default::default(),
+            full: false,
             max_ms: 5000,
         };
         assert_eq!(reply_wait(&scene), Duration::from_secs(15));

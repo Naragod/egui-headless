@@ -13,7 +13,7 @@ mod write;
 
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::RefBook;
-pub use write::{diff, find, focus_line, holds_words, key_diff, write};
+pub use write::{diff, find, find_with, focus_line, holds_words, key_diff, write};
 
 use crate::protocol::Severity;
 use egui::epaint::ClippedShape;
@@ -326,6 +326,8 @@ pub struct Filter {
     /// Only widgets whose shown middle lies inside this box.
     pub region: Option<Rect>,
     pub min_severity: Severity,
+    /// Long words print whole rather than cut at 100 characters.
+    pub full: bool,
 }
 
 /// Every widget box of the pass that just ended, with the part its clip lets show. Call it

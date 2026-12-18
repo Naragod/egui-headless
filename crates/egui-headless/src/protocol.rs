@@ -168,11 +168,19 @@ pub enum Request {
         region: Option<[f32; 4]>,
         #[serde(default)]
         min_severity: Severity,
+        /// Long words print whole rather than cut at 100 characters.
+        #[serde(default)]
+        full: bool,
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
     /// The scene rows that hold `text`, hidden widgets included and marked.
-    Find { text: String },
+    Find {
+        text: String,
+        /// Long words print whole rather than cut at 100 characters.
+        #[serde(default)]
+        full: bool,
+    },
     Click {
         target: Target,
         #[serde(default)]
@@ -451,6 +459,7 @@ mod tests {
                 root: None,
                 region: None,
                 min_severity: Severity::Note,
+                full: false,
                 max_ms: 1500
             }
         );

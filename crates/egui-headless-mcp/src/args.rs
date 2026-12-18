@@ -382,6 +382,9 @@ pub struct SceneArgs {
     /// Hide flags below this.
     #[serde(default)]
     pub min_severity: SeverityArg,
+    /// Words whole, not cut at 100 characters.
+    #[serde(default)]
+    pub full: bool,
     /// Most ms to wait for the screen to settle. Default 1500, at most 60000.
     #[serde(default)]
     pub max_ms: Option<u64>,
@@ -394,6 +397,7 @@ impl ToRequest for SceneArgs {
             root: self.root,
             region: self.region,
             min_severity: self.min_severity.into(),
+            full: self.full,
             max_ms: max_ms(self.max_ms)?,
         })
     }
@@ -405,11 +409,17 @@ pub struct FindArgs {
     pub pick: Pick,
     /// Case is ignored.
     pub text: String,
+    /// Words whole, not cut at 100 characters.
+    #[serde(default)]
+    pub full: bool,
 }
 
 impl ToRequest for FindArgs {
     fn request(self) -> Result<Request, ArgError> {
-        Ok(Request::Find { text: self.text })
+        Ok(Request::Find {
+            text: self.text,
+            full: self.full,
+        })
     }
 }
 
@@ -882,7 +892,7 @@ mod tests {
 
     #[test]
     fn scene_maps_every_field() {
-        let got = parse::<SceneArgs>(json!({"format": "table", "root": "w1", "region": [1, 2, 3, 4], "min_severity": "warn", "max_ms": 9})).expect("map");
+        let got = parse::<SceneArgs>(json!({"format": "table", "root": "w1", "region": [1, 2, 3, 4], "min_severity": "warn", "full": true, "max_ms": 9})).expect("map");
         assert_eq!(
             got,
             Request::Scene {
@@ -890,6 +900,7 @@ mod tests {
                 root: Some("w1".into()),
                 region: Some([1.0, 2.0, 3.0, 4.0]),
                 min_severity: Severity::Warn,
+                full: true,
                 max_ms: 9
             }
         );
@@ -901,6 +912,7 @@ mod tests {
                 root: None,
                 region: None,
                 min_severity: Severity::Note,
+                full: false,
                 max_ms: DEFAULT_MAX_MS
             }
         );
@@ -911,7 +923,15 @@ mod tests {
         assert_eq!(
             parse::<FindArgs>(json!({"text": "Save"})),
             Ok(Request::Find {
-                text: "Save".into()
+                text: "Save".into(),
+                full: false
+            })
+        );
+        assert_eq!(
+            parse::<FindArgs>(json!({"text": "Save", "full": true})),
+            Ok(Request::Find {
+                text: "Save".into(),
+                full: true
             })
         );
     }

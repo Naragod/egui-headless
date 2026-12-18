@@ -199,6 +199,7 @@ impl<A: eframe::App> Runner<A> {
                 root,
                 region,
                 min_severity,
+                full,
                 max_ms,
             } => {
                 let filter = Filter {
@@ -207,13 +208,14 @@ impl<A: eframe::App> Runner<A> {
                         Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
                     }),
                     min_severity,
+                    full,
                 };
                 Ok(self.read_scene(id, format, &filter, max_ms))
             }
-            Request::Find { text } => {
+            Request::Find { text, full } => {
                 let settled = self.settle(DEFAULT_MAX_MS);
                 let s = self.numbered(settled);
-                Ok(read_reply(id, scene::find(&s, &text), &s))
+                Ok(read_reply(id, scene::find_with(&s, &text, full), &s))
             }
             Request::Click {
                 target,
