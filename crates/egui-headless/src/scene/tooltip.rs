@@ -103,7 +103,7 @@ fn tooltip(s: &Scene, l: &TooltipLayer) -> Tooltip {
         anchor: anchor(s, l),
         lines: line_count(runs.iter().flat_map(|t| t.shown_rows()).collect()),
         lead: lead.map(|t| t.text.clone()).unwrap_or_default(),
-        lead_lines: lead.map_or(0, |t| t.rows.len()),
+        lead_lines: lead.map_or(0, |t| t.rows.iter().filter(|r| r.width() > 0.0).count()),
         figures: has_figure_column(&runs),
     }
 }
@@ -174,6 +174,32 @@ fn has_figure_column(runs: &[&TextRun]) -> bool {
             apart && lined
         })
     })
+}
+
+/// A tooltip of three or more lines of words with no column of figures, or one whose lead
+/// wraps, asks the reader to read a paragraph to learn one thing.
+const WALL_LINES: usize = 3;
+
+/// Why a tooltip reads as a wall of words, when it does.
+pub(super) fn wall(t: &Tooltip) -> Option<String> {
+    let prose = !t.figures && t.lines >= WALL_LINES;
+    let wraps = t.lead_lines >= 2;
+    let lead = words(t.lead.trim());
+    match (prose, wraps) {
+        (true, true) => Some(format!(
+            "tooltip \"{lead}\" is {} lines of words with no column of figures, and its lead wraps to {} lines",
+            t.lines, t.lead_lines
+        )),
+        (true, false) => Some(format!(
+            "tooltip \"{lead}\" is {} lines of words with no column of figures",
+            t.lines
+        )),
+        (false, true) => Some(format!(
+            "tooltip lead \"{lead}\" wraps to {} lines",
+            t.lead_lines
+        )),
+        (false, false) => None,
+    }
 }
 
 /// Where a tooltip sits, how wide and tall it reads, and what it is shown for:

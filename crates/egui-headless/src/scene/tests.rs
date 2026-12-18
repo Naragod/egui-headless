@@ -3200,3 +3200,58 @@ fn a_tooltip_reads_as_a_block_with_its_size_and_anchor() {
         "tooltip: none"
     );
 }
+
+#[test]
+fn hover_wall_fires_on_lines_of_words_and_on_a_wrapped_lead() {
+    let walls = |s: &Scene| kinds(s, "HOVER_WALL");
+    let prose = tooltip_scene(&[
+        "Spending this month",
+        "Counts every charge you made",
+        "Leaves out transfers between your accounts",
+    ]);
+    let wall = walls(&prose);
+    assert_eq!(wall.len(), 1, "{wall:?}");
+    assert_eq!(wall[0].0, Severity::Warn);
+    assert!(
+        wall[0].1
+            == "tooltip \"Spending this month\" is 3 lines of words with no column of figures",
+        "{}",
+        wall[0].1
+    );
+    assert!(walls(&tooltip_scene(&["Opens a short guide", "Keys: F1"])).is_empty());
+
+    let table = scene(|ui| {
+        let help = ui.put(at(10.0, 10.0, 60.0, 20.0), Button::new("Spent"));
+        egui::Tooltip::for_widget(&help).show(|ui| {
+            ui.label("This month");
+            egui::Grid::new("spent").show(ui, |ui| {
+                for (what, amount) in [("Rent", "$1,200"), ("Food", "$300"), ("Total", "$1,500")] {
+                    ui.label(what);
+                    ui.label(amount);
+                    ui.end_row();
+                }
+            });
+        });
+    });
+    assert_eq!(table.tooltips[0].lines, 4);
+    assert!(
+        walls(&table).is_empty(),
+        "a column of figures: {:?}",
+        walls(&table)
+    );
+
+    let wrapped = scene(|ui| {
+        let help = ui.put(at(10.0, 10.0, 60.0, 20.0), Button::new("Help"));
+        egui::Tooltip::for_widget(&help).width(200.0).show(|ui| {
+            ui.label("Opens a short guide to every page of the app");
+        });
+    });
+    let wall = walls(&wrapped);
+    assert_eq!(wall.len(), 1, "{wall:?}");
+    assert!(
+        wall[0].1.starts_with("tooltip lead \"Opens a short guide")
+            && wall[0].1.ends_with("wraps to 2 lines"),
+        "{}",
+        wall[0].1
+    );
+}

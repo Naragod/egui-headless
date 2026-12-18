@@ -3,6 +3,7 @@
 use super::align;
 use super::grid::Grid;
 use super::model::viewport_of;
+use super::tooltip;
 use super::write::{place, words};
 use super::{Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Widget};
 use crate::protocol::Severity;
@@ -36,6 +37,7 @@ pub fn all(
     out.extend(caught_flags(s, caught));
     out.extend(blocked_flags(s, shares, blocked));
     out.extend(placeholder(s));
+    out.extend(hover_wall(s));
     out
 }
 
@@ -52,6 +54,7 @@ pub(super) enum Kind {
     Misaligned,
     Covered,
     Placeholder,
+    HoverWall,
 }
 
 impl Kind {
@@ -68,6 +71,7 @@ impl Kind {
             Self::Misaligned => "MISALIGNED",
             Self::Covered => "COVERED",
             Self::Placeholder => "PLACEHOLDER",
+            Self::HoverWall => "HOVER_WALL",
         }
     }
 }
@@ -614,6 +618,24 @@ fn placeholder(s: &Scene) -> Vec<Flag> {
                 format!("\"{}\" looks like filler left in", words(&t.text)),
                 refs_of(s, t),
             )
+        })
+        .collect()
+}
+
+/// A tooltip that reads as a wall of words: three or more lines with no column of figures,
+/// or a lead that wraps.
+fn hover_wall(s: &Scene) -> Vec<Flag> {
+    s.tooltips
+        .iter()
+        .filter_map(|t| {
+            let detail = tooltip::wall(t)?;
+            let refs = s
+                .widgets
+                .iter()
+                .filter(|w| w.layer == Some(t.layer))
+                .map(|w| w.r#ref.clone())
+                .collect();
+            Some(flag(Severity::Warn, Kind::HoverWall, detail, refs))
         })
         .collect()
 }
