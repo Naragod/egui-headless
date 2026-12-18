@@ -2,7 +2,8 @@
 //! raw input hook, an output hook counter, its own theme and style, a late repaint request,
 //! panics on demand, a button that holds the UI thread until a file appears, and buttons
 //! that open a link, copy, and send window commands, a button under a box that takes its
-//! clicks, and two lists that take clicks, one with room to spare and one full of words.
+//! clicks, two lists that take clicks, one with room to spare and one full of words, and a
+//! card on the tooltip order that opens over a button.
 
 use eframe::egui;
 use serde_json::json;
@@ -118,6 +119,26 @@ impl Probe {
         }
     }
 
+    /// A card on the tooltip order that opens over the button beside it while Card is
+    /// hovered. It takes the pointer, as an `Area` does by default.
+    fn card(ui: &mut egui::Ui) {
+        let (card, under) = ui
+            .horizontal(|ui| (ui.button("Card"), ui.button("Under card")))
+            .inner;
+        if !card.hovered() {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("probe card"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(under.rect.min - egui::vec2(10.0, 10.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_size(under.rect.size() + egui::vec2(10.0, 10.0));
+                    ui.label("Card tip");
+                });
+            });
+    }
+
     fn wake_delay_ms(&self) -> Option<u128> {
         let woke = (*self.woke.lock().expect("woke"))?;
         Some(self.seen?.duration_since(woke).as_millis())
@@ -161,6 +182,7 @@ impl eframe::App for Probe {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             ui.label(format!("hovered {}", hover.hovered()));
+            Self::card(ui);
             if ui.button("Link").clicked() {
                 ui.ctx()
                     .open_url(egui::OpenUrl::new_tab("https://example.com/docs"));

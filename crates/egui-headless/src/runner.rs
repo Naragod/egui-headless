@@ -10,7 +10,7 @@ use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request
 use crate::scene::{self, Filter, Header, Scene, Widget};
 use crate::server::{Msg, Shared};
 use base64::Engine as _;
-use egui::{LayerId, Pos2, Rect};
+use egui::{LayerId, Order, Pos2, Rect};
 use egui_kittest::TestRenderer as _;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -234,7 +234,10 @@ impl<A: eframe::App> Runner<A> {
                 observe,
                 max_ms,
             } => {
-                let at = self.locate(id, &target)?;
+                let at = match &target {
+                    Target::Ref(r) => self.aim(id, r, true)?,
+                    Target::Point(point) => self.point(id, *point)?,
+                };
                 let reply = self.act(id, input::hover(at), observe, max_ms);
                 Ok(with_tail(reply, &scene::hover_lines(&self.latest)))
             }
@@ -782,7 +785,7 @@ impl<A: eframe::App> Runner<A> {
     fn locate(&mut self, id: u64, target: &Target) -> Result<Pos2, Reply> {
         match target {
             Target::Point(point) => self.point(id, *point),
-            Target::Ref(r) => self.aim(id, r),
+            Target::Ref(r) => self.aim(id, r, false),
         }
     }
 
@@ -800,8 +803,9 @@ impl<A: eframe::App> Runner<A> {
 
     /// Where a click on ref `r` lands: inside the part of its widget that shows, clear of any
     /// window or popup on top of it, and of any widget on its layer that egui would hand the
-    /// click to instead.
-    fn aim(&mut self, id: u64, r: &str) -> Result<Pos2, Reply> {
+    /// click to instead. With `past_tooltips`, as for a hover, a layer on the tooltip order
+    /// counts as clear: moving the pointer away is what closes it.
+    fn aim(&mut self, id: u64, r: &str, past_tooltips: bool) -> Result<Pos2, Reply> {
         let w = self.resolve(id, r)?;
         let shown = w.shown.intersect(self.window());
         if w.hidden || !shown.is_positive() {
@@ -812,10 +816,8 @@ impl<A: eframe::App> Runner<A> {
         };
         let on_top = |at: Pos2| self.ctx.layer_id_at(at).unwrap_or_else(LayerId::background);
         let points = scene::aim_points(shown);
-        let on_layer: Vec<Pos2> = points
-            .into_iter()
-            .filter(|at| on_top(*at) == layer)
-            .collect();
+        let clear = |top: LayerId| top == layer || (past_tooltips && top.order == Order::Tooltip);
+        let on_layer: Vec<Pos2> = points.into_iter().filter(|at| clear(on_top(*at))).collect();
         if on_layer.is_empty() {
             return Err(covered(id, r, &w, on_top(shown.center()), &self.latest));
         }

@@ -567,3 +567,20 @@ fn a_wait_narrows_to_a_role_and_a_region() {
     let refused = c.refused(wait(json!("button"), below), ErrorKind::Timeout);
     assert!(refused.text.contains("button"), "{}", refused.text);
 }
+
+#[test]
+fn a_hover_on_a_ref_under_a_tooltip_card_lands_on_its_centre() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let (card, under) = (c.ref_of("button", "Card"), c.ref_of("button", "Under card"));
+    let opened = c.ok(json!({ "op": "hover", "target": by_ref(&card) })).text;
+    assert!(
+        opened.contains("\ntooltip: \"Card tip\" · ") && opened.contains("pt wide"),
+        "{opened}"
+    );
+    let moved = c
+        .ok(json!({ "op": "hover", "target": by_ref(&under) }))
+        .text;
+    assert!(moved.ends_with("\ntooltip: none"), "{moved}");
+    assert!(moved.contains("Card tip"), "the card went: {moved}");
+}
