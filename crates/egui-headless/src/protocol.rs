@@ -174,6 +174,16 @@ pub enum Request {
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
+    /// The left and right edges the shown widgets and outlined boxes share, and the edges a
+    /// few points off one.
+    Edges {
+        /// Only this widget and what it holds.
+        #[serde(default)]
+        root: Option<String>,
+        /// Only what lies inside `[x, y, w, h]`.
+        #[serde(default)]
+        region: Option<[f32; 4]>,
+    },
     /// The scene rows that hold `text`, hidden widgets included and marked.
     Find {
         text: String,

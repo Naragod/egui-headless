@@ -204,13 +204,21 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let filter = Filter {
                     root,
-                    region: region.map(|[x, y, w, h]| {
-                        Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
-                    }),
+                    region: region.map(region_rect),
                     min_severity,
                     full,
                 };
                 Ok(self.read_scene(id, format, &filter, max_ms))
+            }
+            Request::Edges { root, region } => {
+                let filter = Filter {
+                    root,
+                    region: region.map(region_rect),
+                    ..Filter::default()
+                };
+                let settled = self.settle(DEFAULT_MAX_MS);
+                let s = self.rebase(settled);
+                Ok(read_reply(id, scene::edges(&s, &filter), &s))
             }
             Request::Find { text, full } => {
                 let settled = self.settle(DEFAULT_MAX_MS);
@@ -318,9 +326,7 @@ impl<A: eframe::App> Runner<A> {
                 let wanted = Wanted {
                     text: &text,
                     role: role.as_deref(),
-                    region: region.map(|[x, y, w, h]| {
-                        Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
-                    }),
+                    region: region.map(region_rect),
                 };
                 self.wait_for(id, &wanted, max_ms)
             }
@@ -1104,6 +1110,11 @@ fn cause_text(c: &egui::RepaintCause) -> String {
     format!("{file}:{} {}", c.line, c.reason)
 }
 
+/// A region `[x, y, w, h]` from the wire as a box.
+fn region_rect([x, y, w, h]: [f32; 4]) -> Rect {
+    Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+}
+
 fn bad_request(id: u64, text: impl Into<String>) -> Reply {
     Reply::err(id, ErrorKind::BadRequest, text)
 }
@@ -1367,7 +1378,7 @@ fn pixel_box([x, y, w, h]: [f32; 4], window: Rect, ppp: f32) -> Result<[u32; 4],
             "region [{x}, {y}, {w}, {h}] needs numbers, and a width and height above 0"
         ));
     }
-    let shown = Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)).intersect(window);
+    let shown = region_rect([x, y, w, h]).intersect(window);
     if !shown.is_positive() {
         return Err(format!(
             "region [{x}, {y}, {w}, {h}] lies outside the {:.0}x{:.0} window",

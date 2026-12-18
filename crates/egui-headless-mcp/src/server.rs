@@ -22,8 +22,8 @@ use crate::outcome::{
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
 once to learn refs like w3f9ak2, then act by ref. Each act returns a diff since your last read: + new, - gone, \
 ~ changed, ! new flag. A diff longer than the whole scene comes back as a summary; read ui_scene for its rows.
-Shared arguments: app (default the last started); ref from a read, or x and y in points; observe: diff \
-(default), none, or scene; max_ms, the wait (default 1500, at most 60000).
+Shared arguments: app (default the last started); ref from a read, or x and y in points; region: [x, y, \
+width, height] in points; root: a ref, read it and what it holds; observe: diff (default), none, or scene; max_ms, the wait (default 1500, at most 60000).
 Save turns: put a run of steps in one ui_batch (a Tab walk, fill and submit, open, check, close) for one diff. \
 Read with ui_find, or ui_scene with root or region, before a whole ui_scene. A ui_screenshot costs about 1,300 \
 tokens at 1280x780: take one for color, icons, chart shapes, or a final proof, never for words the scene gives. \
@@ -157,6 +157,13 @@ impl Server {
         description = "Rows holding some words, scrolled out ones too; the cheapest read. Example: {\"text\": \"Save\"}"
     )]
     async fn ui_find(&self, Parameters(a): Parameters<FindArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(
+        description = "Left and right edges boxes share, and edges a few points off one. Example: {} or {\"region\": [0, 0, 640, 200]}"
+    )]
+    async fn ui_edges(&self, Parameters(a): Parameters<EdgesArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
     }
 

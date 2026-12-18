@@ -31,20 +31,10 @@ pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
     // A part of the scene leaves the seen words for the next whole read, so it prints none.
     let mut out = header(s, whole);
     out.push_str(&limits(s));
-    let wanted = filter.root.as_deref();
-    let root = wanted.and_then(|r| s.widget(r));
-    if let Some(r) = wanted
-        && root.is_none()
-    {
-        return format!("{out}no widget {r} in scene {}\n", s.header.number);
-    }
-    let keep = |w: &Widget| {
-        !w.hidden
-            && !w.unpainted
-            && root.is_none_or(|r| inside(w, r))
-            && filter.region.is_none_or(|g| w.lies_in(g))
+    let (root, kept) = match kept(s, filter) {
+        Ok(found) => found,
+        Err(missing) => return format!("{out}{missing}"),
     };
-    let kept: Vec<&Widget> = s.widgets.iter().filter(|w| keep(w)).collect();
     let body = match format {
         Format::Rows => rows_and_tooltips(s, &kept, filter.full),
         Format::Table => table(&kept, filter.full),
@@ -53,6 +43,28 @@ pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
     out.push_str(&hidden_notes(s, root, filter.region));
     out.push_str(&flag_lines(&kept_flags(s, filter, &kept, whole), ""));
     out
+}
+
+/// The root a filter names, and the widgets it keeps that show; a line that says so when the
+/// root is not in the scene.
+pub(super) fn kept<'a>(
+    s: &'a Scene,
+    filter: &Filter,
+) -> Result<(Option<&'a Widget>, Vec<&'a Widget>), String> {
+    let wanted = filter.root.as_deref();
+    let root = wanted.and_then(|r| s.widget(r));
+    if let Some(r) = wanted
+        && root.is_none()
+    {
+        return Err(format!("no widget {r} in scene {}\n", s.header.number));
+    }
+    let keep = |w: &Widget| {
+        !w.hidden
+            && !w.unpainted
+            && root.is_none_or(|r| inside(w, r))
+            && filter.region.is_none_or(|g| w.lies_in(g))
+    };
+    Ok((root, s.widgets.iter().filter(|w| keep(w)).collect()))
 }
 
 /// Flags at the filter's severity or worse; for part of a scene, those about a kept widget.
@@ -331,7 +343,7 @@ fn motion(s: &Scene) -> String {
 }
 
 /// The read's first line; `seen` adds the words that came and went since the last read.
-fn header(s: &Scene, seen: bool) -> String {
+pub(super) fn header(s: &Scene, seen: bool) -> String {
     let h = &s.header;
     let zoom = h
         .zoom

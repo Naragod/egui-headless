@@ -291,7 +291,9 @@ impl LogArgs {
 }
 
 /// Properties most tools share, described once in the server's instructions instead.
-const SHARED: [&str; 6] = ["app", "ref", "x", "y", "observe", "max_ms"];
+const SHARED: [&str; 8] = [
+    "app", "ref", "x", "y", "region", "root", "observe", "max_ms",
+];
 /// Schema words an agent can do without: the server checks them, or a description says them.
 const NOISE: [&str; 7] = [
     "$schema",
@@ -419,6 +421,27 @@ impl ToRequest for FindArgs {
         Ok(Request::Find {
             text: self.text,
             full: self.full,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EdgesArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    /// Only this ref and what it holds.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// [x, y, width, height] in points.
+    #[serde(default)]
+    pub region: Option<[f32; 4]>,
+}
+
+impl ToRequest for EdgesArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        Ok(Request::Edges {
+            root: self.root,
+            region: self.region,
         })
     }
 }
@@ -932,6 +955,17 @@ mod tests {
             Ok(Request::Find {
                 text: "Save".into(),
                 full: true
+            })
+        );
+    }
+
+    #[test]
+    fn edges_maps() {
+        assert_eq!(
+            parse::<EdgesArgs>(json!({"root": "w1", "region": [0, 0, 640, 200]})),
+            Ok(Request::Edges {
+                root: Some("w1".into()),
+                region: Some([0.0, 0.0, 640.0, 200.0])
             })
         );
     }

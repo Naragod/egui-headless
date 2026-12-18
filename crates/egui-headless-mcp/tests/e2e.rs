@@ -324,7 +324,7 @@ fn read_pids(file: &std::path::Path) -> (i32, i32) {
     )
 }
 
-const TOOLS: [&str; 21] = [
+const TOOLS: [&str; 22] = [
     "app_start",
     "app_attach",
     "app_stop",
@@ -333,6 +333,7 @@ const TOOLS: [&str; 21] = [
     "app_commands",
     "app_command",
     "ui_scene",
+    "ui_edges",
     "ui_find",
     "ui_screenshot",
     "ui_click",

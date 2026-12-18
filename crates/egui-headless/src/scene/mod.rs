@@ -2,6 +2,7 @@
 //! graded flags, and the text formats agents read. Pure: no GPU, no clock, no I/O.
 
 mod align;
+mod edges;
 mod flags;
 mod grid;
 mod model;
@@ -12,6 +13,7 @@ mod tests;
 mod tooltip;
 mod write;
 
+pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::RefBook;
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
