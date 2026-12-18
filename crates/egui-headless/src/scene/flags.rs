@@ -3,7 +3,7 @@
 use super::align;
 use super::grid::Grid;
 use super::model::viewport_of;
-use super::write::words;
+use super::write::{place, words};
 use super::{Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Widget};
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect};
@@ -378,8 +378,10 @@ fn unlabelled(s: &Scene) -> Vec<Flag> {
                 Severity::Error,
                 Kind::Unlabelled,
                 format!(
-                    "clickable {} {} @{:.0},{:.0} has no name or words",
-                    w.r#ref, w.role, w.rect.min.x, w.rect.min.y
+                    "clickable {} {} {} has no name or words",
+                    w.r#ref,
+                    w.role,
+                    place(w.rect)
                 ),
                 vec![w.r#ref.clone()],
             )

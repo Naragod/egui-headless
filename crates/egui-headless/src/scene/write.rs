@@ -808,23 +808,24 @@ fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
     out
 }
 
+/// Where a box sits, as a scene row names it: its top, then its left and right edges.
+pub(super) fn place(r: Rect) -> String {
+    format!("y{:.0} @{:.0}-{:.0}", r.min.y, r.min.x, r.max.x)
+}
+
 fn diff_line(w: &Widget) -> String {
-    let r = w.rect;
     let state = match (w.hidden, w.state.is_empty()) {
         (false, _) => w.state.clone(),
         (true, true) => "hidden".to_owned(),
         (true, false) => format!("{},hidden", w.state),
     };
     format!(
-        "{} {} \"{}\"{} @{:.0},{:.0},{:.0},{:.0} {state}",
+        "{} {} \"{}\"{} {} {state}",
         w.r#ref,
         w.role,
         words(shown_words(w)),
         value_part(w),
-        r.min.x,
-        r.min.y,
-        r.width(),
-        r.height()
+        place(w.rect)
     )
     .trim_end()
     .to_owned()

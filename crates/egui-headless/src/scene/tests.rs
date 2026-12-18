@@ -2315,6 +2315,27 @@ fn a_flag_whose_row_only_moved_is_not_new() {
 }
 
 #[test]
+fn diffs_and_flags_place_a_widget_as_its_row_does() {
+    let before = scene(|_| {});
+    let after = scene(|ui| {
+        ui.put(at(10.0, 20.0, 60.0, 20.0), Button::new("Save"));
+        ui.put(at(10.0, 50.0, 20.0, 20.0), Button::new(""));
+    });
+    let text = rows(&after);
+    assert!(
+        text.contains("y20 | ") && text.contains(":button \"Save\" @10-70"),
+        "{text}"
+    );
+    let d = diff(&before, &after);
+    let save = d
+        .lines()
+        .find(|l| l.contains("\"Save\""))
+        .expect("a Save line");
+    assert!(save.ends_with("button \"Save\" y20 @10-70"), "{d}");
+    assert!(d.contains("button y50 @10-30 has no name or words"), "{d}");
+}
+
+#[test]
 fn diff_says_when_a_widget_only_grows() {
     let page = |width: f32| {
         scene(move |ui| {
