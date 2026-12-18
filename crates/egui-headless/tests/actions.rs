@@ -427,25 +427,33 @@ fn typing_into_a_field_that_takes_no_focus_is_refused() {
 }
 
 #[test]
-fn a_region_read_leaves_the_diff_start_and_the_seen_list_alone() {
+fn a_region_read_moves_the_diff_start() {
     let (_app, mut c) = seeded(0);
     let (field, details) = (
         c.ref_of("textinput", "New task"),
         c.ref_of("button", "Details"),
     );
-    let whole = c.ok(json!({ "op": "scene" })).data.expect("data")["scene"].clone();
+    c.ok(json!({ "op": "scene" }));
     c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Pay rent", "observe": "none" }));
     c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none", "max_ms": 0 }));
-    let part = c
-        .ok(json!({ "op": "scene", "region": [0.0, 0.0, 640.0, 40.0], "max_ms": 0 }))
-        .text;
-    assert!(!part.contains("1 open"), "{part}");
+    let part = c.ok(json!({ "op": "scene", "region": [0.0, 0.0, 640.0, 40.0], "max_ms": 0 }));
+    assert!(!part.text.contains("1 open"), "{}", part.text);
+    let part = part.data.expect("data")["scene"].clone();
     std::thread::sleep(Duration::from_millis(1500));
     let diff = c.click(&details).text;
-    assert!(diff.contains(&format!("since {whole}")), "{diff}");
-    assert!(diff.contains("\"1 open\""), "{diff}");
+    assert!(diff.contains(&format!("since {part}")), "{diff}");
     assert!(
-        diff.contains("seen since last read: \"Added: Pay rent\""),
-        "{diff}"
+        !diff.contains("\"1 open\""),
+        "the count changed before the region read: {diff}"
     );
+    assert!(
+        diff.contains("\"Added: Pay rent\""),
+        "the toast that left after the read: {diff}"
+    );
+    let found = c.ok(json!({ "op": "find", "text": "open" }));
+    let found = found.data.expect("data")["scene"].clone();
+    let diff = c
+        .ok(json!({ "op": "hover", "target": by_ref(&field) }))
+        .text;
+    assert!(diff.contains(&format!("since {found}")), "{diff}");
 }

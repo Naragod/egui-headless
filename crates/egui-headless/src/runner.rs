@@ -214,7 +214,7 @@ impl<A: eframe::App> Runner<A> {
             }
             Request::Find { text, full } => {
                 let settled = self.settle(DEFAULT_MAX_MS);
-                let s = self.numbered(settled);
+                let s = self.rebase(settled);
                 Ok(read_reply(id, scene::find_with(&s, &text, full), &s))
             }
             Request::Click {
@@ -589,7 +589,7 @@ impl<A: eframe::App> Runner<A> {
     }
 
     /// The latest frame as a numbered read with its header. It moves nothing diffs run from,
-    /// so a status, a find, or a part of the scene leaves the next diff whole.
+    /// so a status leaves the next diff whole.
     fn numbered(&mut self, settled: bool) -> Scene {
         let mut s = self.latest.clone();
         self.reads += 1;
@@ -612,7 +612,21 @@ impl<A: eframe::App> Runner<A> {
         (&self.handover.insert(handover).before, s)
     }
 
-    /// Undoes the last whole read, for a reply nobody received.
+    /// A read of part of the screen: the next diff runs from it, so it covers only what changes
+    /// after. The seen list and the header notes wait for the next whole read, which prints them.
+    fn rebase(&mut self, settled: bool) -> Scene {
+        let s = self.numbered(settled);
+        let handover = Handover {
+            before: std::mem::replace(&mut self.last_read, s.clone()),
+            seen: HashMap::new(),
+            copied: None,
+            opened_link: None,
+        };
+        self.handover = Some(handover);
+        s
+    }
+
+    /// Undoes the last read the next diff runs from, for a reply nobody received.
     fn take_back(&mut self) {
         let Some(h) = self.handover.take() else {
             return;
@@ -655,15 +669,13 @@ impl<A: eframe::App> Runner<A> {
         gone_between(&self.seen_since_read, now, &self.last_read)
     }
 
-    /// Settles and replies with the scene. A whole scene moves the diff's base; a part of it
-    /// does not.
+    /// Settles and replies with the scene. Whole or in part, the next diff runs from it.
     fn read_scene(&mut self, id: u64, format: Format, filter: &Filter, max_ms: u64) -> Reply {
         let settled = self.settle(max_ms);
         let whole = filter.root.is_none() && filter.region.is_none();
-        let s = if whole {
-            self.hand_over(settled).1
-        } else {
-            self.numbered(settled)
+        let s = match whole {
+            true => self.hand_over(settled).1,
+            false => self.rebase(settled),
         };
         read_reply(id, scene::write(&s, format, filter), &s)
     }
@@ -890,7 +902,7 @@ impl<A: eframe::App> Runner<A> {
             self.step_if_due();
             if self.latest.widgets.iter().any(|w| wanted.matches(w)) {
                 let settled = !self.repaint_soon();
-                let s = self.numbered(settled);
+                let s = self.rebase(settled);
                 return Ok(read_reply(id, scene::find(&s, wanted.text), &s));
             }
             if Instant::now() >= end {
