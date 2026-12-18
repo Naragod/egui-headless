@@ -70,6 +70,8 @@ pub struct Widget {
     /// egui hands it a click on its box: a control, or words the reader may select, which
     /// take a click though they are no control.
     pub takes_click: bool,
+    /// Every run of its words is faded under a live hover, as [`TextRun::faded`] says.
+    pub faded: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +107,9 @@ pub struct TextRun {
     pub owner: Option<usize>,
     /// The widget the run is listed under: its owner when the owner's words hold it, else its own.
     pub item: Option<usize>,
+    /// Drawn see-through while the pointer rests on the window, in a colour other words show
+    /// at least twice as solid: a hover that fades the rest to pick one thing out.
+    pub faded: bool,
 }
 
 /// One style a run is drawn in: words of one colour on their own background, at one size.

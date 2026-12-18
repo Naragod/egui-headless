@@ -3255,3 +3255,49 @@ fn hover_wall_fires_on_lines_of_words_and_on_a_wrapped_lead() {
         wall[0].1
     );
 }
+
+/// A legend whose second entry a hover faded, and a faint note no hover explains.
+fn faded_legend(hover: Option<Pos2>) -> Scene {
+    let mut frame = capture(SIZE, |ui| {
+        page_bg(ui, Color32::WHITE);
+        let ink = Color32::from_gray(40);
+        ui.label(RichText::new("Home 3").color(ink));
+        ui.label(RichText::new("Work 5").color(ink.gamma_multiply(0.3)));
+        ui.label(RichText::new("Faint note").color(Color32::from_rgba_unmultiplied(200, 0, 0, 50)));
+        let _ = ui.button("Save");
+        ui.scope(|ui| {
+            ui.set_opacity(0.5);
+            ui.add_enabled(false, Button::new("Save all"))
+        });
+    });
+    frame.hover = hover;
+    build(&frame)
+}
+
+#[test]
+fn text_a_hover_fades_reads_faded_not_low_contrast() {
+    let faint = |s: &Scene| -> Vec<String> {
+        kinds(s, "LOW_CONTRAST")
+            .into_iter()
+            .map(|(_, d)| d)
+            .collect()
+    };
+    let hovered = faded_legend(Some(pos2(20.0, 10.0)));
+    let text = rows(&hovered);
+    assert!(text.contains("label \"Work 5\"(faded) @"), "{text}");
+    assert!(text.contains("label \"Home 3\" @"), "{text}");
+    assert!(text.contains(":button \"Save all\"(disabled) @"), "{text}");
+    let flagged = faint(&hovered);
+    assert!(
+        flagged.iter().all(|d| !d.contains("Work 5"))
+            && flagged.iter().any(|d| d.contains("Faint note")),
+        "{flagged:?}"
+    );
+    let still = faded_legend(None);
+    assert!(!rows(&still).contains("faded"), "no hover, no fade");
+    assert!(
+        faint(&still).iter().any(|d| d.contains("Work 5")),
+        "{:?}",
+        faint(&still)
+    );
+}

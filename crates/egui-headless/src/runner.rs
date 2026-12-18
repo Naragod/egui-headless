@@ -1598,6 +1598,7 @@ mod tests {
             named_id: false,
             row_box: None,
             takes_click: false,
+            faded: false,
         }
     }
 

@@ -39,11 +39,15 @@ pub fn build(frame: &FrameCapture) -> Scene {
     assign_owners(&widgets, &mut texts, &mut fills, &fill_grid, screen);
     backgrounds(&mut texts, &fills, &fill_grid, frame.page_bg);
     texts.retain(|t| !blends_in(t));
+    if frame.hover.is_some() {
+        mark_faded(&mut texts);
+    }
     name_from_paint(&mut widgets, &mut texts);
     fit_labels_to_words(&mut widgets, &texts);
     add_text_items(&mut widgets, &mut texts, &viewports);
     add_fill_items(&mut widgets, &fills, &viewports);
     sort_widgets(&mut widgets, &mut texts, &mut fills);
+    mark_faded_widgets(&mut widgets, &texts);
     mark_unpainted(&mut widgets, &marks(&frame.shapes), screen);
     Scene {
         size: frame.size,
@@ -448,6 +452,7 @@ fn widgets(
             named_id: false,
             row_box: row_box(clips, id.0),
             takes_click: takes_click(clips, id.0),
+            faded: false,
         });
     }
     out
@@ -621,6 +626,7 @@ fn unseen_widget(clips: &HashMap<u64, WidgetRect>, w: &WidgetRect) -> Widget {
         named_id: false,
         row_box: row_box(clips, w.id.value()),
         takes_click: w.enabled,
+        faded: false,
     }
 }
 
@@ -788,6 +794,7 @@ fn text_run(
         layer: None,
         owner: None,
         item: None,
+        faded: false,
     }
 }
 
@@ -1075,6 +1082,49 @@ fn in_ellipse(r: Rect, p: Pos2) -> bool {
     d.length_sq() <= 1.0
 }
 
+/// How much more solid a colour must show elsewhere for words in it to read faded.
+const FADE_RATIO: u16 = 2;
+
+/// Marks each run whose every section is see-through in a colour some section shows at least
+/// [`FADE_RATIO`] times as solid. Call it only while the pointer rests on the window.
+fn mark_faded(texts: &mut [TextRun]) {
+    let inks: Vec<[u8; 4]> = texts
+        .iter()
+        .flat_map(|t| &t.sections)
+        .map(|c| c.color.to_srgba_unmultiplied())
+        .collect();
+    let faded = |c: &Section| {
+        let [r, g, b, a] = c.color.to_srgba_unmultiplied();
+        let same = |x: u8, y: u8| x.abs_diff(y) <= 2;
+        a < 255
+            && inks.iter().any(|[ir, ig, ib, ia]| {
+                same(r, *ir)
+                    && same(g, *ig)
+                    && same(b, *ib)
+                    && u16::from(*ia) >= FADE_RATIO * u16::from(a)
+            })
+    };
+    for t in texts.iter_mut() {
+        t.faded = !t.sections.is_empty() && t.sections.iter().all(faded);
+    }
+}
+
+/// A widget reads faded when every run listed under it is. Words on a disabled control are
+/// see-through as egui draws them, so they never read faded.
+fn mark_faded_widgets(widgets: &mut [Widget], texts: &[TextRun]) {
+    let disabled = |i: Option<usize>| i.is_some_and(|i| widgets[i].is_disabled());
+    let mut runs: HashMap<usize, bool> = HashMap::new();
+    for t in texts {
+        if let Some(i) = t.item {
+            let faded = t.faded && !disabled(t.item) && !disabled(t.owner);
+            *runs.entry(i).or_insert(true) &= faded;
+        }
+    }
+    for (i, faded) in runs {
+        widgets[i].faded = faded;
+    }
+}
+
 /// The runs each widget owns, in paint order.
 fn runs_by_owner(texts: &[TextRun]) -> HashMap<usize, Vec<usize>> {
     let mut runs: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -1201,6 +1251,7 @@ fn paint_item(role: &str, rect: Rect, shown: Rect, owner: Option<&Widget>) -> Wi
         named_id: false,
         row_box: None,
         takes_click: false,
+        faded: false,
     }
 }
 

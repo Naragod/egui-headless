@@ -244,7 +244,8 @@ fn low_contrast(s: &Scene) -> Vec<Flag> {
     let mut ratios: ahash::AHashMap<(Color32, Color32), f32> = ahash::AHashMap::new();
     let mut out = Vec::new();
     let disabled: Vec<&Widget> = s.widgets.iter().filter(|w| w.is_disabled()).collect();
-    for t in visible_texts(s) {
+    // Words a hover fades to pick out another thing are meant to step back.
+    for t in visible_texts(s).filter(|t| !t.faded) {
         // WCAG exempts inactive controls, and the words drawn on one, like a label laid
         // over a disabled button.
         let p = t.shown().center();

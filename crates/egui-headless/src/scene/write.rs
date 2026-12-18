@@ -591,6 +591,9 @@ fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
     if w.covered {
         state.push("covered");
     }
+    if w.faded {
+        state.push("faded");
+    }
     state
 }
 
