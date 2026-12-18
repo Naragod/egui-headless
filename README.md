@@ -7,14 +7,14 @@
 This is a real read of the demo app in this repo, with 3 tasks. We cut some rows to fit, at each `...`.
 
 ```
-scene 2 · 640x480 @1x · settled · frame 1.2 ms
+scene 2 · 640x480 pt @1x · settled · frame 1.2 ms
 ...
 y57 | label "3 open" @8-48
 y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @93-128 | label "urgent" @136-175 | w33gpkw:button "Delete" @183-238
 ...
 flags:
 ! error LOW_CONTRAST "v0.1 · offline · Sam Torres" 1.5:1, floor 4.5
-! error UNLABELLED clickable w78xji6 checkbox @8,86 has no name or words
+! error UNLABELLED clickable w78xji6 checkbox y86 @8-28 has no name or words
 ...
 ```
 
@@ -27,12 +27,12 @@ To delete "Buy milk", the agent calls `ui_click {"ref": "w33gpkw"}`. The reply l
 
 ```
 scene 3 since 2 · settled
-+ wew9y3q label "2 open" @8,57,40,15
++ wew9y3q label "2 open" y57 @8-48
 ...
 ~ 11 widgets moved by 0,-24
-- w4csski label "3 open" @8,57,40,15
+- w4csski label "3 open" y57 @8-48
 ...
-- w33gpkw button "Delete" @183,86,55,20
+- w33gpkw button "Delete" y86 @183-238
 ...
 ```
 
@@ -83,8 +83,9 @@ Then ask the agent: "Start my app with `cargo run`, add a row, and check the cou
 | `app_commands`, `app_command` | List or run the app's own commands, like `seed` |
 | `ui_scene` | Read the whole screen as rows |
 | `ui_find` | Read the rows that hold some words |
-| `ui_screenshot` | Take a picture, for color, icons, and charts |
-| `ui_click`, `ui_hover` | Point at a ref |
+| `ui_edges` | List the left and right edges boxes share, and edges a few points off one |
+| `ui_screenshot` | Take a picture of the window or a part of it, for color, icons, and charts |
+| `ui_click`, `ui_hover` | Point at a ref. A hover names the tooltip it shows |
 | `ui_type_text`, `ui_press_key` | Type words, or press a key |
 | `ui_scroll`, `ui_drag` | Scroll a list, or drag a slider |
 | `ui_resize`, `ui_wait_for` | Change the window size, or wait for words to show |
@@ -107,6 +108,7 @@ Each read ends with flags. A flag names a fault in the layout.
 | `MISALIGNED` | Text sits off the line its neighbors share |
 | `COVERED` | A widget hides under a window or other paint |
 | `PLACEHOLDER` | Text left over, like "Lorem" or "TODO:" |
+| `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps |
 
 The flags check the layout. A wrong number, like a total that adds up wrong, gets past them. The agent checks the words for that.
 
