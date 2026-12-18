@@ -981,7 +981,7 @@ fn drives_the_demo_app() {
     assert!(ok(mcp.call("app_stop", json!({}))).starts_with("stopped demo"));
 }
 
-/// The design reads against the real demo: tooltips, a hover wall, a hover fade, full words,
+/// The design reads against the real demo: tooltips, a hover card, a hover wall, a hover fade, full words,
 /// edges, a row that is one button, region pictures, and the header's pixels:
 /// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
 #[test]
@@ -1061,6 +1061,24 @@ fn design_reads_on_the_demo_app() {
         "{edges}"
     );
     assert!(!edges.contains("near miss"), "{edges}");
+
+    // A hover card on the tooltip order lies over the form; a hover on the field under it
+    // lands on the field's centre, and the card goes.
+    let (open, field) = (
+        ref_of(&scene, r#"button "Open file…""#),
+        ref_of(&scene, r#"textinput "New task""#),
+    );
+    let card = ok(mcp.call("ui_hover", json!({"ref": open})));
+    assert!(
+        card.contains("tooltip: \"Opens a file of tasks.\" · ")
+            && card.contains("below the pointer at "),
+        "{card}"
+    );
+    let under = ok(mcp.call("ui_hover", json!({"ref": field})));
+    assert!(
+        under.contains("- ") && under.ends_with("\ntooltip: none"),
+        "{under}"
+    );
 
     // A key row in the help window is one button that draws its words apart.
     ok(mcp.call("ui_click", json!({"ref": help})));
