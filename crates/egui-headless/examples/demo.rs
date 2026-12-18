@@ -2,10 +2,11 @@
 //! `cargo run --example demo`, or off screen with `EGUI_HEADLESS=1`.
 //!
 //! It has a form, a list that scrolls, a help window, a drop target, a chart drawn with the
-//! painter, a toast, a fade, and an "Open file…" button that holds the UI thread for 4 s the
-//! way a native file dialog does. It also carries three planted faults for an agent to find:
-//! the open count includes done tasks, the footer is too faint to read, and a long task name
-//! sits lower than its row.
+//! painter whose hover fades the other bars, tooltips, a toast, a fade, and an "Open file…"
+//! button that holds the UI thread for 4 s the way a native file dialog does. It also carries
+//! planted faults for an agent to find: the open count includes done tasks, the footer is too
+//! faint to read, a long task name sits lower than its row, and the Details hover is a wall of
+//! words.
 
 use eframe::egui;
 use serde_json::json;
@@ -163,10 +164,11 @@ impl Demo {
             });
     }
 
-    /// Tasks per list as bars, drawn with the painter rather than widgets.
+    /// Tasks per list as bars, drawn with the painter rather than widgets. Hovering a bar fades
+    /// the others and shows its open and done counts.
     fn chart(&self, ui: &mut egui::Ui) {
         ui.label("Tasks by list");
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(260.0, 90.0), egui::Sense::hover());
+        let (rect, hover) = ui.allocate_exact_size(egui::vec2(260.0, 90.0), egui::Sense::hover());
         let painter = ui.painter_at(rect);
         let counts = LISTS.map(|_| 0usize);
         let counts = self.tasks.iter().fold(counts, |mut c, t| {
@@ -175,21 +177,46 @@ impl Demo {
         });
         let most = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
         let slot = rect.width() / LISTS.len() as f32;
+        let picked = hover
+            .hover_pos()
+            .map(|p| (((p.x - rect.left()) / slot) as usize).min(LISTS.len() - 1));
         for (i, (name, count)) in LISTS.iter().zip(counts).enumerate() {
+            let fade = match picked {
+                Some(p) if p != i => 0.3,
+                _ => 1.0,
+            };
             let left = rect.left() + slot * i as f32 + 10.0;
             let height = (rect.height() - 20.0) * count as f32 / most;
             let bar = egui::Rect::from_min_max(
                 egui::pos2(left, rect.bottom() - 18.0 - height),
                 egui::pos2(left + slot - 20.0, rect.bottom() - 18.0),
             );
-            painter.rect_filled(bar, 2.0, ui.visuals().selection.bg_fill);
+            painter.rect_filled(
+                bar,
+                2.0,
+                ui.visuals().selection.bg_fill.gamma_multiply(fade),
+            );
             painter.text(
                 egui::pos2(bar.center().x, rect.bottom()),
                 egui::Align2::CENTER_BOTTOM,
                 format!("{name} {count}"),
                 egui::FontId::proportional(12.0),
-                ui.visuals().text_color(),
+                ui.visuals().text_color().gamma_multiply(fade),
             );
+        }
+        if let Some(p) = picked {
+            let done = self.tasks.iter().filter(|t| t.list == p && t.done).count();
+            hover.on_hover_ui(|ui| {
+                ui.label(LISTS[p]);
+                egui::Grid::new("chart tip").show(ui, |ui| {
+                    ui.label("Open");
+                    ui.label((counts[p] - done).to_string());
+                    ui.end_row();
+                    ui.label("Done");
+                    ui.label(done.to_string());
+                    ui.end_row();
+                });
+            });
         }
     }
 
@@ -202,6 +229,11 @@ impl Demo {
             .show(ui.ctx(), |ui| {
                 ui.label("Type a task and press Enter or Add.");
                 ui.label("Tick a box when a task is done.");
+                // Each key row is one button that draws its action and its key apart.
+                for (what, key) in [("Add a task", "Enter"), ("Next field", "Tab")] {
+                    let row = egui::Button::new((what, egui::Atom::grow(), key));
+                    ui.add(row.min_size(egui::vec2(220.0, 0.0)));
+                }
                 if ui.button("Close").clicked() {
                     self.help = false;
                 }
@@ -231,7 +263,10 @@ impl eframe::App for Demo {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Tasks");
-                if ui.button("Help").clicked() {
+                let help = ui
+                    .button("Help")
+                    .on_hover_text("Opens a short guide to the app");
+                if help.clicked() {
                     self.help = true;
                 }
                 if ui.button("Open file…").clicked() {
@@ -253,7 +288,10 @@ impl eframe::App for Demo {
                 true => "Hide details",
                 false => "Details",
             };
-            if ui.button(details).clicked() {
+            // Planted fault: this hover is a wall of words.
+            let tip = "Shows more about each task, like when you added it, which list it sits \
+                on, and whether it is urgent. Click it again to hide the details.";
+            if ui.button(details).on_hover_text(tip).clicked() {
                 self.details = !self.details;
             }
             let open =
