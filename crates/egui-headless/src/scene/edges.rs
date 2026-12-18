@@ -209,7 +209,7 @@ fn lines(side: Side, group: usize, items: &[Item]) -> Vec<Line<'_>> {
 
 /// Each edge of a line fewer than [`COLUMN`] boxes share that lands within [`NEAR`] points
 /// of a column on its side and layer. A box set in from an outlined box whose edge is the
-/// column's sits in its frame's margin, which is no miss.
+/// column's sits in its frame's margin, which is no miss; nor is a frame round the column.
 fn misses(lines: &[Line], items: &[Item], groups: &Groups) -> String {
     let mut out = String::new();
     for l in lines.iter().filter(|l| l.edges.len() < COLUMN) {
@@ -234,7 +234,13 @@ fn misses(lines: &[Line], items: &[Item], groups: &Groups) -> String {
                     && (l.side.of(f.rect) - c.x).abs() <= SAME_LINE
             })
         };
-        for e in l.edges.iter().filter(|e| !inset(e)) {
+        let holds_column = |e: &Edge| {
+            e.item.frame
+                && c.edges
+                    .iter()
+                    .any(|ce| e.item.rect.expand(0.5).contains_rect(ce.item.rect))
+        };
+        for e in l.edges.iter().filter(|e| !inset(e) && !holds_column(e)) {
             let _ = writeln!(
                 out,
                 "! near miss: {} {} edge x{:.0} is {:.0} pt {way} of the {} x{:.0} that {} boxes{} share, y{:.0}-{:.0}",

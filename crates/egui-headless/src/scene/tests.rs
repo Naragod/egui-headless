@@ -3401,6 +3401,12 @@ fn edges_skip_an_inset_in_a_frame_and_words_on_another_layer() {
         }
         let mut card = ui.new_child(UiBuilder::new().max_rect(at(20.0, 10.0, 200.0, 40.0)));
         egui::Frame::group(card.style()).show(&mut card, |ui| ui.label("Drop a file here"));
+        let mut tip = ui.new_child(UiBuilder::new().max_rect(at(200.0, 10.0, 150.0, 100.0)));
+        egui::Frame::group(tip.style()).show(&mut tip, |ui| {
+            for line in ["Open", "Done", "Late"] {
+                ui.label(line);
+            }
+        });
         Window::new("Note")
             .fixed_pos(pos2(17.0, 200.0))
             .show(ui.ctx(), |ui| ui.label("Saved"));
