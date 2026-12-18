@@ -981,6 +981,122 @@ fn drives_the_demo_app() {
     assert!(ok(mcp.call("app_stop", json!({}))).starts_with("stopped demo"));
 }
 
+/// The design reads against the real demo: tooltips, a hover wall, a hover fade, full words,
+/// edges, a row that is one button, region pictures, and the header's pixels:
+/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
+#[test]
+#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+fn design_reads_on_the_demo_app() {
+    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().expect("dir");
+    let mut mcp = Mcp::start();
+    let ok = |result: Value| {
+        assert!(!is_error(&result), "{result}");
+        text(&result)
+    };
+    let start = json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "size": [640, 480], "wait_s": 600});
+    ok(mcp.call("app_start", start.clone()));
+    ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 6}})));
+    let scene = ok(mcp.call("ui_scene", json!({})));
+    assert!(scene.starts_with("scene 2 · 640x480 pt @1x"), "{scene}");
+    let (help, details) = (
+        ref_of(&scene, r#"button "Help""#),
+        ref_of(&scene, r#"button "Details""#),
+    );
+
+    // A hover names its tooltip, and names it again when nothing changed.
+    let tip = ok(mcp.call("ui_hover", json!({"ref": help})));
+    let line = format!("4 pt below {help} button \"Help\"");
+    assert!(
+        tip.contains("\ntooltip: \"Opens a short guide to the app\" · y") && tip.ends_with(&line),
+        "{tip}"
+    );
+    let again = ok(mcp.call("ui_hover", json!({"ref": help})));
+    assert!(
+        again.contains("no changes\ntooltip: \"Opens a short guide"),
+        "{again}"
+    );
+
+    // A hover whose lead wraps is a wall; find prints its words whole on request.
+    let wall = ok(mcp.call("ui_hover", json!({"ref": details})));
+    assert!(
+        wall.contains("! new warn HOVER_WALL tooltip lead \"Shows more"),
+        "{wall}"
+    );
+    assert!(ok(mcp.call("ui_find", json!({"text": "Shows more"}))).contains("[...]"));
+    let whole = ok(mcp.call("ui_find", json!({"text": "Shows more", "full": true})));
+    assert!(
+        whole.contains("Click it again to hide the details.\""),
+        "{whole}"
+    );
+
+    // A chart hover fades the other bars: faded, not low contrast. Its tooltip's figures make
+    // a column, so it is no wall.
+    let chart = ok(mcp.call("ui_hover", json!({"x": 330, "y": 320})));
+    assert!(
+        chart.contains("tooltip: \"Home\" · ") && chart.contains("3 lines"),
+        "{chart}"
+    );
+    assert!(!chart.contains("HOVER_WALL"), "{chart}");
+    let part = mcp.call("ui_scene", json!({"region": [280, 230, 360, 130]}));
+    let part_text = text(&part);
+    assert!(part_text.contains("\"Work 2\"(faded)"), "{part_text}");
+    assert!(!part_text.contains("LOW_CONTRAST"), "{part_text}");
+    // The next diff runs from that region read.
+    let number = part_text
+        .strip_prefix("scene ")
+        .and_then(|t| t.split(' ').next())
+        .expect("a scene number")
+        .to_owned();
+    let next = ok(mcp.call("ui_hover", json!({"x": 420, "y": 320})));
+    assert!(next.contains(&format!(" since {number} ")), "{next}");
+
+    // Edges: the page's columns, and no near miss on the demo.
+    let edges = ok(mcp.call("ui_edges", json!({})));
+    assert!(
+        edges.contains("\nleft x8: ") && edges.contains("\nleft x36: 6 boxes"),
+        "{edges}"
+    );
+    assert!(!edges.contains("near miss"), "{edges}");
+
+    // A key row in the help window is one button that draws its words apart.
+    ok(mcp.call("ui_click", json!({"ref": help})));
+    let keys = ok(mcp.call("ui_find", json!({"text": "Add a task"})));
+    assert!(
+        keys.contains(":button \"Add a task Enter\" @") && keys.contains(" [\"Add a task\" @"),
+        "{keys}"
+    );
+
+    // A picture of a region, scaled, and one saved into a folder it makes.
+    let shot = mcp.call(
+        "ui_screenshot",
+        json!({"region": [0, 0, 320, 120], "scale": 0.5}),
+    );
+    assert!(text(&shot).starts_with("160x60 px PNG"), "{shot}");
+    let saved = dir.path().join("new/folder/top.png");
+    ok(mcp.call(
+        "ui_screenshot",
+        json!({"path": saved.display().to_string(), "region": [0, 0, 320, 120]}),
+    ));
+    assert!(saved.exists());
+    ok(mcp.call("app_stop", json!({})));
+
+    // At 2 pixels a point the header names both sizes.
+    let mut sharp = start;
+    sharp["app"] = json!("sharp");
+    sharp["env"] = json!({"EGUI_HEADLESS_PIXELS_PER_POINT": "2"});
+    ok(mcp.call("app_start", sharp));
+    let header = ok(mcp.call("ui_find", json!({"text": "Tasks"})));
+    assert!(
+        header.starts_with("scene 1 · 640x480 pt (1280x960 px) @2x"),
+        "{header}"
+    );
+    ok(mcp.call("app_stop", json!({})));
+}
+
 /// The demo walk for [`measures_reply_sizes`]: a seeded list, then the steps an agent takes
 /// most, with two that swap most of the page (clear, then seed again).
 fn demo_walk() -> Value {
