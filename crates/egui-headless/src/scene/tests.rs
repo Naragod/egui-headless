@@ -2045,7 +2045,7 @@ fn rows_read_a_small_page() {
     });
     let text = rows(&s);
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("scene 0 · 400x300 @1x · moving"));
+    assert_eq!(lines.next(), Some("scene 0 · 400x300 pt @1x · moving"));
     assert!(
         lines.next().is_some_and(|l| l.starts_with("limits: ")
             && l.contains("lines, shapes, and plots show only their words")),
@@ -2066,7 +2066,7 @@ fn rows_read_a_small_page() {
 }
 
 #[test]
-fn the_header_names_the_scale_and_the_apps_zoom() {
+fn the_header_names_points_pixels_the_scale_and_the_apps_zoom() {
     let mut s = Scene {
         size: vec2(1163.6, 709.1),
         pixels_per_point: 2.2,
@@ -2076,11 +2076,11 @@ fn the_header_names_the_scale_and_the_apps_zoom() {
     let first = rows(&s).lines().next().map(str::to_owned);
     assert_eq!(
         first.as_deref(),
-        Some("scene 0 · 1164x709 @2.2x (zoom 1.1) · moving")
+        Some("scene 0 · 1164x709 pt (2560x1560 px) @2.2x (zoom 1.1) · moving")
     );
     s.pixels_per_point = 1.25;
     s.header.zoom = None;
-    assert!(rows(&s).starts_with("scene 0 · 1164x709 @1.25x · moving"));
+    assert!(rows(&s).starts_with("scene 0 · 1164x709 pt (1454x886 px) @1.25x · moving"));
 }
 
 #[test]
@@ -2428,7 +2428,7 @@ fn header_carries_what_the_runner_knows() {
     let head = rows(&s).lines().next().unwrap_or_default().to_owned();
     assert_eq!(
         head,
-        "scene 4 · 400x300 @1x · moving (animation) · cursor pointer · copied \"hi\" · link \"https://example.com\" · frame 3.2 ms · seen since last read: \"Added: Pay rent\""
+        "scene 4 · 400x300 pt @1x · moving (animation) · cursor pointer · copied \"hi\" · link \"https://example.com\" · frame 3.2 ms · seen since last read: \"Added: Pay rent\""
     );
 }
 

@@ -477,7 +477,10 @@ fn the_apps_zoom_shrinks_the_points_and_keeps_the_window() {
     c.command("zoom", json!({ "factor": 1.25 }));
     let header = c.ok(json!({ "op": "scene" })).text;
     let header = header.lines().next().expect("a header");
-    assert!(header.contains("512x384 @1.25x"), "{header}");
+    assert!(
+        header.contains("512x384 pt (640x480 px) @1.25x"),
+        "{header}"
+    );
     let picture = c.ok(json!({ "op": "screenshot" })).text;
     assert!(picture.starts_with("640x480 px"), "{picture}");
     let refused = c.refused(
@@ -505,7 +508,7 @@ fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
     let mut c = app.client();
     assert_eq!(
         window_size(&mut c),
-        "300x200 @1x",
+        "300x200 pt @1x",
         "a window starts no smaller"
     );
     let reply = c
@@ -513,15 +516,15 @@ fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
         .text;
     assert!(reply.contains("300x400"), "{reply}");
     assert!(reply.contains("smallest"), "{reply}");
-    assert_eq!(window_size(&mut c), "300x400 @1x");
+    assert_eq!(window_size(&mut c), "300x400 pt @1x");
     c.command("min_size", json!({ "width": 500.0, "height": 450.0 }));
     assert_eq!(
         window_size(&mut c),
-        "500x450 @1x",
+        "500x450 pt @1x",
         "a window grows to a new minimum"
     );
     c.ok(json!({ "op": "resize", "width": 400.0, "height": 600.0 }));
-    assert_eq!(window_size(&mut c), "500x600 @1x");
+    assert_eq!(window_size(&mut c), "500x600 pt @1x");
     c.command("min_size", json!({ "width": 0.0, "height": 0.0 }));
     let reply = c
         .ok(json!({ "op": "resize", "width": 400.0, "height": 300.0 }))
@@ -530,7 +533,7 @@ fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
         !reply.contains("smallest"),
         "a zero minimum lifts the limit: {reply}"
     );
-    assert_eq!(window_size(&mut c), "400x300 @1x");
+    assert_eq!(window_size(&mut c), "400x300 pt @1x");
 }
 
 #[test]

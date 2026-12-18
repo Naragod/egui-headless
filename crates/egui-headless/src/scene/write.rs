@@ -335,9 +335,9 @@ fn header(s: &Scene, seen: bool) -> String {
     let mut parts = vec![
         format!("scene {}", h.number),
         format!(
-            "{:.0}x{:.0} @{}x{zoom}",
-            s.size.x,
-            s.size.y,
+            "{}{} @{}x{zoom}",
+            size_text(s.size, "pt"),
+            pixels(s),
             number(s.pixels_per_point)
         ),
         motion(s),
@@ -393,6 +393,19 @@ fn focus_words(s: &Scene) -> String {
         w.role,
         words(shown_words(w))
     )
+}
+
+/// A size as `WIDTHxHEIGHT unit`, rounded.
+fn size_text(size: egui::Vec2, unit: &str) -> String {
+    format!("{:.0}x{:.0} {unit}", size.x, size.y)
+}
+
+/// The window in pixels, when they differ from its points: a picture has this size.
+fn pixels(s: &Scene) -> String {
+    match s.pixels_per_point == 1.0 {
+        true => String::new(),
+        false => format!(" ({})", size_text(s.size * s.pixels_per_point, "px")),
+    }
 }
 
 /// A scale to two decimals at most, with no trailing zeros: `1`, `1.1`, `2.25`.
