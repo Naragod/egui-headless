@@ -2,8 +2,8 @@
 //! `cargo run --example demo`, or off screen with `EGUI_HEADLESS=1`.
 //!
 //! It has a form, a list that scrolls, a help window, a drop target, a chart drawn with the
-//! painter whose hover fades the other bars, tooltips, a toast, a fade, and an "Open file…"
-//! button that holds the UI thread for 4 s the way a native file dialog does. It also carries
+//! painter whose hover fades the other bars, tooltips, a hover card, a toast, a fade, and an
+//! "Open file…" button that holds the UI thread for 4 s the way a native file dialog does. It also carries
 //! planted faults for an agent to find: the open count includes done tasks, the footer is too
 //! faint to read, a long task name sits lower than its row, and the Details hover is a wall of
 //! words.
@@ -269,7 +269,11 @@ impl eframe::App for Demo {
                 if help.clicked() {
                     self.help = true;
                 }
-                if ui.button("Open file…").clicked() {
+                let open = ui.button("Open file…");
+                if open.hovered() {
+                    open_card(ui, open.rect);
+                }
+                if open.clicked() {
                     // Stands in for a native file dialog, which holds the UI thread.
                     std::thread::sleep(std::time::Duration::from_secs(4));
                 }
@@ -308,6 +312,21 @@ impl eframe::App for Demo {
         });
         self.help_window(ui);
     }
+}
+
+/// A hover card drawn as its own area on the tooltip order, as apps draw rich hovers. Unlike
+/// egui's tooltips it takes the pointer, and it lies over the form below the button.
+fn open_card(ui: &egui::Ui, below: egui::Rect) {
+    egui::Area::new(egui::Id::unique("open card"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(below.left_bottom() + egui::vec2(0.0, 4.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(240.0);
+                ui.label("Opens a file of tasks.");
+                ui.label("Holds the app 4 s, like a file dialog.");
+            });
+        });
 }
 
 pub fn main() -> eframe::Result {
