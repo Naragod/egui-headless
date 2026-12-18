@@ -3388,3 +3388,27 @@ fn edges_list_shared_lines_and_call_out_a_near_miss() {
         "{part}"
     );
 }
+
+#[test]
+fn edges_skip_an_inset_in_a_frame_and_words_on_another_layer() {
+    let s = scene(|ui| {
+        for (i, name) in ["Rent", "Food", "Travel"].iter().enumerate() {
+            put_label(
+                ui,
+                at(20.0, 120.0 + 25.0 * i as f32, 120.0, 20.0),
+                Label::new(*name),
+            );
+        }
+        let mut card = ui.new_child(UiBuilder::new().max_rect(at(20.0, 10.0, 200.0, 40.0)));
+        egui::Frame::group(card.style()).show(&mut card, |ui| ui.label("Drop a file here"));
+        Window::new("Note")
+            .fixed_pos(pos2(17.0, 200.0))
+            .show(ui.ctx(), |ui| ui.label("Saved"));
+    });
+    let text = edges(&s, &Filter::default());
+    assert!(
+        text.contains("left x20: 4 boxes"),
+        "the frame joins the column: {text}"
+    );
+    assert!(!text.contains("near miss"), "{text}");
+}
