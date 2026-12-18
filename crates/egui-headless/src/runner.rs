@@ -1298,11 +1298,18 @@ fn journal_viewport_commands(
     }
 }
 
+/// Saves the picture at `path`, making the folders it names first.
 fn save_png(id: u64, image: &image::RgbaImage, path: String) -> Result<Reply, Reply> {
     let (w, h) = image.dimensions();
+    let failed = |e: &dyn std::fmt::Display| {
+        Reply::err(id, ErrorKind::Io, format!("could not save {path}: {e}"))
+    };
+    if let Some(folder) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(folder).map_err(|e| failed(&e))?;
+    }
     image
         .save_with_format(&path, image::ImageFormat::Png)
-        .map_err(|e| Reply::err(id, ErrorKind::Io, format!("could not save {path}: {e}")))?;
+        .map_err(|e| failed(&e))?;
     Ok(Reply {
         data: Some(json!({ "path": path })),
         ..Reply::ok(id, format!("saved {path} ({w}x{h} px)"))
@@ -1364,6 +1371,16 @@ mod tests {
         let out = over(image, [1.0, 0.5, 0.0, 1.0]);
         assert_eq!(out.get_pixel(0, 0).0, [255, 128, 0, 255]);
         assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn a_picture_saves_into_a_folder_it_makes() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("shots/hover/card.png");
+        let reply =
+            save_png(1, &image::RgbaImage::new(3, 2), path.display().to_string()).expect("saved");
+        assert!(reply.text.ends_with("(3x2 px)"), "{}", reply.text);
+        assert_eq!(image::open(&path).expect("a PNG").width(), 3);
     }
 
     #[test]
