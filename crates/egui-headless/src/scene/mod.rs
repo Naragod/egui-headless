@@ -72,6 +72,9 @@ pub struct Widget {
     pub takes_click: bool,
     /// Every run of its words is faded under a live hover, as [`TextRun::faded`] says.
     pub faded: bool,
+    /// The runs of words a control draws, left to right, when it draws two or more, like a
+    /// row that is one button: each run's words and its left and right edges.
+    pub parts: Vec<(String, f32, f32)>,
 }
 
 #[derive(Clone, Debug)]

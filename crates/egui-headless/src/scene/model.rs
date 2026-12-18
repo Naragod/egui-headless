@@ -48,6 +48,7 @@ pub fn build(frame: &FrameCapture) -> Scene {
     add_fill_items(&mut widgets, &fills, &viewports);
     sort_widgets(&mut widgets, &mut texts, &mut fills);
     mark_faded_widgets(&mut widgets, &texts);
+    list_parts(&mut widgets, &texts);
     mark_unpainted(&mut widgets, &marks(&frame.shapes), screen);
     Scene {
         size: frame.size,
@@ -453,6 +454,7 @@ fn widgets(
             row_box: row_box(clips, id.0),
             takes_click: takes_click(clips, id.0),
             faded: false,
+            parts: Vec::new(),
         });
     }
     out
@@ -627,6 +629,7 @@ fn unseen_widget(clips: &HashMap<u64, WidgetRect>, w: &WidgetRect) -> Widget {
         row_box: row_box(clips, w.id.value()),
         takes_click: w.enabled,
         faded: false,
+        parts: Vec::new(),
     }
 }
 
@@ -1125,6 +1128,24 @@ fn mark_faded_widgets(widgets: &mut [Widget], texts: &[TextRun]) {
     }
 }
 
+/// Each control that draws two or more runs of words lists them, left to right, so the room
+/// between them shows, like an empty column in a row that is one button.
+fn list_parts(widgets: &mut [Widget], texts: &[TextRun]) {
+    let mut runs: HashMap<usize, Vec<&TextRun>> = HashMap::new();
+    for t in texts.iter().filter(|t| t.shown().is_positive()) {
+        if let Some(i) = t.item.filter(|i| widgets[*i].clickable) {
+            runs.entry(i).or_default().push(t);
+        }
+    }
+    for (i, mut ws) in runs.into_iter().filter(|(_, ws)| ws.len() > 1) {
+        ws.sort_by(|a, b| a.rect.min.x.total_cmp(&b.rect.min.x));
+        widgets[i].parts = ws
+            .iter()
+            .map(|t| (t.text.trim().to_owned(), t.rect.min.x, t.rect.max.x))
+            .collect();
+    }
+}
+
 /// The runs each widget owns, in paint order.
 fn runs_by_owner(texts: &[TextRun]) -> HashMap<usize, Vec<usize>> {
     let mut runs: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -1252,6 +1273,7 @@ fn paint_item(role: &str, rect: Rect, shown: Rect, owner: Option<&Widget>) -> Wi
         row_box: None,
         takes_click: false,
         faded: false,
+        parts: Vec::new(),
     }
 }
 

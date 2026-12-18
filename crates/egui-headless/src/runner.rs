@@ -1599,6 +1599,7 @@ mod tests {
             row_box: None,
             takes_click: false,
             faded: false,
+            parts: Vec::new(),
         }
     }
 

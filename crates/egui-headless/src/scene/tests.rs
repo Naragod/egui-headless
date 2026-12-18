@@ -3301,3 +3301,35 @@ fn text_a_hover_fades_reads_faded_not_low_contrast() {
         faint(&still)
     );
 }
+
+#[test]
+fn a_row_that_is_one_button_lists_its_words_with_their_edges() {
+    let s = scene(|ui| {
+        let row = Button::new(("Buy milk", egui::Atom::grow(), "12"));
+        ui.put(at(10.0, 10.0, 300.0, 22.0), row);
+        ui.put(at(10.0, 40.0, 80.0, 22.0), Button::new("Plain"));
+    });
+    let text = rows(&s);
+    let row = text
+        .lines()
+        .find(|l| l.contains("Buy milk"))
+        .expect("the row");
+    let parts = row.split_once(" [").map(|(_, p)| p).unwrap_or_default();
+    assert!(
+        parts.starts_with("\"Buy milk\" @") && parts.contains(", \"12\" @") && parts.ends_with(']'),
+        "{row}"
+    );
+    let plain = text.lines().find(|l| l.contains("Plain")).expect("Plain");
+    assert!(!plain.contains('['), "one run lists no parts: {plain}");
+    let button = s
+        .widgets
+        .iter()
+        .find(|w| w.name.contains("Buy milk"))
+        .expect("row");
+    let (milk, count) = (&button.parts[0], &button.parts[1]);
+    assert!(
+        count.1 - milk.2 > 100.0,
+        "the gap between them shows: {:?}",
+        button.parts
+    );
+}

@@ -535,14 +535,28 @@ fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
         _ => String::new(),
     };
     format!(
-        "{id}{}{size} \"{}\"{}{} @{:.0}-{:.0}",
+        "{id}{}{size} \"{}\"{}{} @{:.0}-{:.0}{}",
         w.role,
         words_in(shown_words(w), full),
         value_in(w, full),
         state_part(w, mark_hidden),
         w.rect.min.x,
-        w.rect.max.x
+        w.rect.max.x,
+        parts_in(w, full)
     )
+}
+
+/// The runs of words a control draws, with their edges: ` ["Buy milk" @12-60, "12" @560-596]`.
+fn parts_in(w: &Widget, full: bool) -> String {
+    if w.parts.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = w
+        .parts
+        .iter()
+        .map(|(text, x1, x2)| format!("\"{}\" @{x1:.0}-{x2:.0}", words_in(text, full)))
+        .collect();
+    format!(" [{}]", parts.join(", "))
 }
 
 /// The words as drawn: cut with an ellipsis when the widget cuts them.
