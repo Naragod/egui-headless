@@ -584,3 +584,18 @@ fn a_hover_on_a_ref_under_a_tooltip_card_lands_on_its_centre() {
     assert!(moved.ends_with("\ntooltip: none"), "{moved}");
     assert!(moved.contains("Card tip"), "the card went: {moved}");
 }
+
+#[test]
+fn a_hover_after_a_click_still_waits_out_the_tooltip_delay() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let (hover, press) = (
+        c.ref_of("button", "Hover me"),
+        c.ref_of("button", "Press me"),
+    );
+    c.ok(json!({ "op": "click", "target": by_ref(&press), "observe": "none" }));
+    let tip = c
+        .ok(json!({ "op": "hover", "target": by_ref(&hover) }))
+        .text;
+    assert!(tip.contains("\ntooltip: \"Probe tip\""), "{tip}");
+}

@@ -581,12 +581,20 @@ impl<A: eframe::App> Runner<A> {
     }
 
     /// When egui wants the frame that shows a tooltip: it asks for one at the moment the
-    /// pointer will have rested for the tooltip delay, after a move or a scroll beside a widget
-    /// with a tooltip (egui 0.38, `Tooltip::should_show_tooltip`). A repaint due later, like a
-    /// clock's, is not one.
+    /// pointer will have rested for the tooltip delay, after a move, a click, or a scroll beside
+    /// a widget with a tooltip (egui 0.38, `Tooltip::should_show_tooltip`). A repaint due later,
+    /// like a clock's, is not one. The rest counts from egui's own last move: egui reads the
+    /// pointer as moving for a few frames past a jump while its recent places differ.
     fn tooltip_due(&self) -> Option<Instant> {
+        self.last_pointer?;
         let delay = self.ctx.global_style().interaction.tooltip_delay;
-        let rested = self.last_pointer? + Duration::try_from_secs_f32(delay).ok()?;
+        let since = self.ctx.input(|i| {
+            i.pointer
+                .time_since_last_movement()
+                .min(i.pointer.time_since_last_click())
+                .min(i.time_since_last_scroll())
+        });
+        let rested = self.last_step + Duration::try_from_secs_f32((delay - since).max(0.0)).ok()?;
         self.due().filter(|at| *at <= rested + SOON)
     }
 
