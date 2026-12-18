@@ -298,7 +298,11 @@ impl<A: eframe::App> Runner<A> {
             }
             Request::SetClipboard { text } => Ok(self.set_clipboard(id, text)),
             Request::Resize { width, height } => self.resize(id, width, height),
-            Request::Screenshot { path } => self.screenshot(id, path),
+            Request::Screenshot {
+                path,
+                region,
+                scale,
+            } => self.screenshot(id, path, region, scale),
             Request::WaitFor {
                 text,
                 role,
@@ -899,13 +903,31 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
-    /// A picture of the settled screen, saved or inline, saying which read it follows.
-    fn screenshot(&mut self, id: u64, path: Option<String>) -> Result<Reply, Reply> {
+    /// A picture of the settled screen, or of the part `region` names, its pixels scaled by
+    /// `scale`; saved or inline, saying which read it follows.
+    fn screenshot(
+        &mut self,
+        id: u64,
+        path: Option<String>,
+        region: Option<[f32; 4]>,
+        scale: Option<f32>,
+    ) -> Result<Reply, Reply> {
+        let scale = picture_scale(scale).map_err(|e| bad_request(id, e))?;
+        let ppp = self.ctx.pixels_per_point();
+        let part = region
+            .map(|r| pixel_box(r, self.window(), ppp))
+            .transpose()
+            .map_err(|e| bad_request(id, e))?;
         let settled = self.settle(DEFAULT_MAX_MS);
         self.picture_fits().map_err(|e| bad_request(id, e))?;
         let image = self
             .picture()
             .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))?;
+        let image = match part {
+            Some([x, y, w, h]) => image::imageops::crop_imm(&image, x, y, w, h).to_image(),
+            None => image,
+        };
+        let image = resized(image, scale);
         let reply = match path {
             Some(path) => save_png(id, &image, path)?,
             None => inline_png(id, &image)?,
@@ -1298,6 +1320,57 @@ fn journal_viewport_commands(
     }
 }
 
+/// The most a picture's pixels may be scaled up.
+const MAX_SCALE: f32 = 4.0;
+
+/// A picture's scale: 1 when none is given, else above 0 and at most [`MAX_SCALE`].
+fn picture_scale(scale: Option<f32>) -> Result<f32, String> {
+    match scale.unwrap_or(1.0) {
+        s if s > 0.0 && s <= MAX_SCALE => Ok(s),
+        s => Err(format!(
+            "scale must be above 0 and at most {MAX_SCALE}; got {s}"
+        )),
+    }
+}
+
+/// The pixels `[x, y, w, h]` of a region given in points, cut to the window: whole pixels
+/// that cover it. Refused when it has no width or height, or lies outside the window.
+fn pixel_box([x, y, w, h]: [f32; 4], window: Rect, ppp: f32) -> Result<[u32; 4], String> {
+    let finite = [x, y, w, h].iter().all(|v| v.is_finite());
+    if !finite || w <= 0.0 || h <= 0.0 {
+        return Err(format!(
+            "region [{x}, {y}, {w}, {h}] needs numbers, and a width and height above 0"
+        ));
+    }
+    let shown = Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)).intersect(window);
+    if !shown.is_positive() {
+        return Err(format!(
+            "region [{x}, {y}, {w}, {h}] lies outside the {:.0}x{:.0} window",
+            window.width(),
+            window.height()
+        ));
+    }
+    let (min, max) = (shown.min * ppp, shown.max * ppp);
+    let (x0, y0) = (min.x.floor(), min.y.floor());
+    let (x1, y1) = (max.x.ceil(), max.y.ceil());
+    Ok([x0, y0, x1 - x0, y1 - y0].map(|v| v as u32))
+}
+
+/// The picture with its width and height times `scale`, at least a pixel each.
+fn resized(image: image::RgbaImage, scale: f32) -> image::RgbaImage {
+    if scale == 1.0 {
+        return image;
+    }
+    let side = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+    let (w, h) = image.dimensions();
+    image::imageops::resize(
+        &image,
+        side(w),
+        side(h),
+        image::imageops::FilterType::Triangle,
+    )
+}
+
 /// Saves the picture at `path`, making the folders it names first.
 fn save_png(id: u64, image: &image::RgbaImage, path: String) -> Result<Reply, Reply> {
     let (w, h) = image.dimensions();
@@ -1381,6 +1454,41 @@ mod tests {
             save_png(1, &image::RgbaImage::new(3, 2), path.display().to_string()).expect("saved");
         assert!(reply.text.ends_with("(3x2 px)"), "{}", reply.text);
         assert_eq!(image::open(&path).expect("a PNG").width(), 3);
+    }
+
+    #[test]
+    fn a_region_becomes_the_pixels_that_cover_it_inside_the_window() {
+        let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 480.0));
+        assert_eq!(
+            pixel_box([10.0, 20.0, 300.0, 200.0], window, 2.0),
+            Ok([20, 40, 600, 400])
+        );
+        assert_eq!(
+            pixel_box([10.25, 0.0, 10.0, 10.0], window, 1.0),
+            Ok([10, 0, 11, 10]),
+            "part pixels count whole"
+        );
+        assert_eq!(
+            pixel_box([600.0, 400.0, 100.0, 100.0], window, 1.0),
+            Ok([600, 400, 40, 80]),
+            "cut to the window"
+        );
+        let outside = pixel_box([700.0, 0.0, 10.0, 10.0], window, 1.0).expect_err("outside");
+        assert!(outside.contains("outside the 640x480 window"), "{outside}");
+        assert!(pixel_box([0.0, 0.0, 0.0, 10.0], window, 1.0).is_err());
+        assert!(pixel_box([f32::NAN, 0.0, 10.0, 10.0], window, 1.0).is_err());
+    }
+
+    #[test]
+    fn a_scale_sizes_the_picture_within_its_bounds() {
+        assert_eq!(picture_scale(None), Ok(1.0));
+        assert_eq!(picture_scale(Some(0.5)), Ok(0.5));
+        for bad in [0.0, -1.0, 4.5, f32::NAN] {
+            assert!(picture_scale(Some(bad)).is_err(), "{bad}");
+        }
+        let image = image::RgbaImage::new(300, 201);
+        assert_eq!(resized(image.clone(), 0.5).dimensions(), (150, 101));
+        assert_eq!(resized(image, 0.001).dimensions(), (1, 1));
     }
 
     #[test]

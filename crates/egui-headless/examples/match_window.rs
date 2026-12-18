@@ -55,6 +55,8 @@ fn shoot(ready: &str, out: &str, clicks: &str) -> Result<u8, String> {
     }
     let reply = wire.call(Request::Screenshot {
         path: Some(absolute(out)?),
+        region: None,
+        scale: None,
     })?;
     println!("{}", reply.text);
     Ok(SAME)

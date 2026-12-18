@@ -420,12 +420,20 @@ pub struct ScreenshotArgs {
     /// Save the PNG here; costs no image tokens.
     #[serde(default)]
     pub path: Option<String>,
+    /// Only [x, y, width, height] in points.
+    #[serde(default)]
+    pub region: Option<[f32; 4]>,
+    /// Size times this, like 0.5. Default 1, at most 4.
+    #[serde(default)]
+    pub scale: Option<f32>,
 }
 
 impl ToRequest for ScreenshotArgs {
     fn request(self) -> Result<Request, ArgError> {
         Ok(Request::Screenshot {
             path: self.path.map(absolute),
+            region: self.region,
+            scale: self.scale,
         })
     }
 }
@@ -909,16 +917,29 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_makes_a_path_absolute() {
-        let Ok(Request::Screenshot { path: Some(path) }) =
-            parse::<ScreenshotArgs>(json!({"path": "shot.png"}))
+    fn screenshot_maps_a_region_a_scale_and_an_absolute_path() {
+        let Ok(Request::Screenshot {
+            path: Some(path), ..
+        }) = parse::<ScreenshotArgs>(json!({"path": "shot.png"}))
         else {
             panic!("wrong request")
         };
         assert!(std::path::Path::new(&path).is_absolute(), "{path}");
         assert_eq!(
             parse::<ScreenshotArgs>(json!({})),
-            Ok(Request::Screenshot { path: None })
+            Ok(Request::Screenshot {
+                path: None,
+                region: None,
+                scale: None
+            })
+        );
+        assert_eq!(
+            parse::<ScreenshotArgs>(json!({"region": [8, 8, 300, 200], "scale": 0.5})),
+            Ok(Request::Screenshot {
+                path: None,
+                region: Some([8.0, 8.0, 300.0, 200.0]),
+                scale: Some(0.5)
+            })
         );
     }
 

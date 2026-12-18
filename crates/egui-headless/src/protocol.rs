@@ -250,6 +250,12 @@ pub enum Request {
     Screenshot {
         #[serde(default)]
         path: Option<String>,
+        /// Only what lies inside `[x, y, w, h]`, in points.
+        #[serde(default)]
+        region: Option<[f32; 4]>,
+        /// Pixels scaled by this, like `0.5` for half the width and height. Default 1.
+        #[serde(default)]
+        scale: Option<f32>,
     },
     /// Frames until a shown widget's words or name hold `text`, or `max_ms` passes.
     WaitFor {

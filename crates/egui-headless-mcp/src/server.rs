@@ -161,7 +161,7 @@ impl Server {
     }
 
     #[tool(
-        description = "A picture, about 1,300 tokens at 1280x780: only for color, icons, chart shapes, or a final proof. Example: {}"
+        description = "A picture, about 1,300 tokens at 1280x780; a region costs less. Only for color, icons, chart shapes, or a final proof. Example: {\"region\": [0, 0, 300, 200]}"
     )]
     async fn ui_screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await

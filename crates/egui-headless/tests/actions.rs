@@ -245,6 +245,22 @@ fn screenshots_save_to_a_path_and_come_back_as_base64() {
     );
     assert_eq!(data["settled"], true);
     assert!(data["after_scene"].as_u64().expect("a scene number") > 0);
+
+    // A region crops to what it names, and a scale sizes it.
+    let card = app.dir().join("cards/help.png");
+    let reply = c
+        .ok(json!({ "op": "screenshot", "path": card, "region": [8.0, 8.0, 300.0, 200.0], "scale": 0.5 }))
+        .text;
+    assert!(
+        reply.starts_with("saved ") && reply.contains("(150x100 px)"),
+        "{reply}"
+    );
+    let part = image::open(&card).expect("a PNG").to_rgba8();
+    assert_eq!(part.dimensions(), (150, 100));
+    c.refused(
+        json!({ "op": "screenshot", "region": [2000.0, 0.0, 10.0, 10.0] }),
+        ErrorKind::BadRequest,
+    );
 }
 
 #[test]

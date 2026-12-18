@@ -130,7 +130,7 @@ fn answer(env: Envelope) -> Reply {
             ErrorKind::UiBlocked,
             "the app's own code has held its UI thread for 2.0 s. This request was dropped before it ran.",
         ),
-        Request::Screenshot { path: None } => with("", json!({ "png_base64": TINY_PNG })),
+        Request::Screenshot { path: None, .. } => with("", json!({ "png_base64": TINY_PNG })),
         Request::Command { name, .. } if name == "seed" => with(
             "{\"result\":{\"tasks\":20}}\nscene 5 since 4",
             json!({ "result": { "tasks": 20 } }),
