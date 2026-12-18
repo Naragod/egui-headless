@@ -175,7 +175,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Hover a ref or a point, to show a tooltip. Example: {\"ref\": \"w3f9ak2\"}"
+        description = "Hover a ref or a point; ends with the tooltip, or tooltip: none. Example: {\"ref\": \"w3f9ak2\"}"
     )]
     async fn ui_hover(&self, Parameters(a): Parameters<HoverArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await

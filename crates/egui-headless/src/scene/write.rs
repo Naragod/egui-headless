@@ -1,7 +1,7 @@
 //! The scene as text: `rows` (default), `table`, `find`, and `diff`.
 
 use super::refs::ROW_BAND;
-use super::{Filter, Flag, Scene, Viewport, Widget};
+use super::{Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::{Format, Severity};
 use ahash::{AHashMap as HashMap, AHashSet as HashSet};
 use egui::Rect;
@@ -46,7 +46,7 @@ pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
     };
     let kept: Vec<&Widget> = s.widgets.iter().filter(|w| keep(w)).collect();
     let body = match format {
-        Format::Rows => rows(&kept, filter.full),
+        Format::Rows => rows_and_tooltips(s, &kept, filter.full),
         Format::Table => table(&kept, filter.full),
     };
     out.push_str(&body);
@@ -546,7 +546,7 @@ fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
 }
 
 /// The words as drawn: cut with an ellipsis when the widget cuts them.
-fn shown_words(w: &Widget) -> &str {
+pub(super) fn shown_words(w: &Widget) -> &str {
     w.elided.as_deref().unwrap_or(&w.name)
 }
 
@@ -654,6 +654,22 @@ fn rows(ws: &[&Widget], full: bool) -> String {
         .iter()
         .map(|g| row_line(g, |_| false, full) + "\n")
         .collect()
+}
+
+/// The page's rows, then each tooltip's rows under a line that says where it sits.
+fn rows_and_tooltips(s: &Scene, kept: &[&Widget], full: bool) -> String {
+    let tip = |w: &Widget| s.tooltips.iter().position(|t| w.layer == Some(t.layer));
+    let page: Vec<&Widget> = kept.iter().copied().filter(|w| tip(w).is_none()).collect();
+    let mut out = rows(&page, full);
+    for (i, t) in s.tooltips.iter().enumerate() {
+        let tip_rows: Vec<&Widget> = kept.iter().copied().filter(|w| tip(w) == Some(i)).collect();
+        if tip_rows.is_empty() {
+            continue;
+        }
+        out.push_str(&tooltip::head(s, t));
+        out.push_str(&rows(&tip_rows, full));
+    }
+    out
 }
 
 fn table(ws: &[&Widget], full: bool) -> String {

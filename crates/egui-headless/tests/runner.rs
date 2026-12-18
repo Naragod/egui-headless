@@ -429,6 +429,23 @@ fn a_hover_waits_out_the_tooltip_delay() {
         .ok(json!({ "op": "hover", "target": by_ref(&button) }))
         .text;
     assert!(diff.contains("Probe tip"), "{diff}");
+    let tip = diff.lines().last().unwrap_or_default();
+    assert!(
+        tip.starts_with("tooltip: \"Probe tip\" · y")
+            && tip.contains(&format!("pt below {button} button \"Hover me\"")),
+        "{diff}"
+    );
+    let again = c
+        .ok(json!({ "op": "hover", "target": by_ref(&button) }))
+        .text;
+    assert!(
+        again.contains("no changes\ntooltip: \"Probe tip\""),
+        "the same tooltip still names itself: {again}"
+    );
+    let away = c
+        .ok(json!({ "op": "hover", "target": at(1.0, 1.0), "observe": "none" }))
+        .text;
+    assert!(away.ends_with("\ntooltip: none"), "{away}");
 }
 
 #[test]

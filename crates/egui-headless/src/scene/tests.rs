@@ -3143,3 +3143,60 @@ fn a_summary_row_is_cut_at_a_cell() {
         "{cut}"
     );
 }
+
+// ---- tooltips ----
+
+/// A Help button with a tooltip of `lines`, one label each, shown below it.
+fn tooltip_scene(lines: &'static [&'static str]) -> Scene {
+    scene(move |ui| {
+        page_bg(ui, Color32::WHITE);
+        let help = ui.put(at(10.0, 10.0, 60.0, 20.0), Button::new("Help"));
+        egui::Tooltip::for_widget(&help).show(|ui| {
+            for line in lines {
+                ui.label(*line);
+            }
+        });
+    })
+}
+
+#[test]
+fn a_tooltip_reads_as_a_block_with_its_size_and_anchor() {
+    let s = tooltip_scene(&["Opens a short guide", "Keys: F1"]);
+    assert_eq!(s.tooltips.len(), 1, "{:?}", s.tooltips);
+    let tip = &s.tooltips[0];
+    assert_eq!((tip.lines, tip.lead.as_str()), (2, "Opens a short guide"));
+    let help = s.widgets.iter().find(|w| w.name == "Help").expect("Help");
+    assert_eq!(
+        tip.anchor,
+        Anchor::Widget(s.widgets.iter().position(|w| w.name == "Help").expect("i"))
+    );
+    let text = rows(&s);
+    let head = text
+        .lines()
+        .find(|l| l.starts_with("tooltip "))
+        .expect("a tooltip line");
+    assert!(
+        head.contains(" pt wide · 2 lines · 4 pt below ")
+            && head.ends_with(&format!("{} button \"Help\"", help.r#ref)),
+        "{head}"
+    );
+    let after: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("tooltip "))
+        .collect();
+    assert!(
+        after[1].contains("label \"Opens a short guide\"") && after[2].contains("\"Keys: F1\""),
+        "the tooltip's rows follow its line: {text}"
+    );
+    let hover = hover_lines(&s);
+    assert!(
+        hover.starts_with("tooltip: \"Opens a short guide\" · y") && hover.contains("2 lines"),
+        "{hover}"
+    );
+    assert_eq!(
+        hover_lines(&scene(|ui| {
+            ui.label("Plain");
+        })),
+        "tooltip: none"
+    );
+}

@@ -9,15 +9,17 @@ mod pointer;
 mod refs;
 #[cfg(test)]
 mod tests;
+mod tooltip;
 mod write;
 
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::RefBook;
+pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub use write::{diff, find, find_with, focus_line, holds_words, key_diff, write};
 
 use crate::protocol::Severity;
 use egui::epaint::ClippedShape;
-use egui::{Color32, FontFamily, Rect, Vec2};
+use egui::{Color32, FontFamily, Pos2, Rect, Vec2};
 use std::sync::Arc;
 
 /// One thing on screen an agent can read or act on: an AccessKit widget, or text, an image,
@@ -209,6 +211,10 @@ pub struct Scene {
     /// with what else sits in it.
     pub frames: Vec<Rect>,
     pub viewports: Vec<Viewport>,
+    /// Layers on the tooltip order, top to bottom.
+    pub tooltips: Vec<Tooltip>,
+    /// Where the pointer rests over the window, when it does.
+    pub hover: Option<Pos2>,
     pub flags: Vec<Flag>,
 }
 
@@ -270,6 +276,11 @@ pub struct FrameCapture {
     /// How egui hands out the pointer, from [`pointer_layers`]. Without it no widget reads
     /// covered by a modal or a backdrop that takes its clicks yet hides little of it.
     pub pointer: PointerLayers,
+    /// The layers on the tooltip order that show, from [`tooltip_layers`]. Without them no
+    /// rows read as a tooltip.
+    pub tooltips: Vec<TooltipLayer>,
+    /// Where the pointer rests over the window, from `Context::pointer_hover_pos`.
+    pub hover: Option<Pos2>,
 }
 
 impl FrameCapture {
@@ -287,6 +298,8 @@ impl FrameCapture {
             layers: paint_layers(ctx, &output.shapes),
             scroll_areas: scroll_areas(ctx),
             pointer: pointer_layers(ctx),
+            tooltips: tooltip_layers(ctx),
+            hover: ctx.pointer_hover_pos(),
         }
     }
 
@@ -510,6 +523,8 @@ pub fn build(frame: &FrameCapture) -> Scene {
 pub fn build_with(frame: &FrameCapture, book: &mut RefBook) -> Scene {
     let mut scene = model::build(frame);
     refs::assign(&mut scene.widgets, book);
+    scene.hover = frame.hover;
+    scene.tooltips = tooltip::read(&scene, &frame.tooltips);
     let shares = flags::covered_shares(&scene);
     let caught = flags::caught_shares(&scene);
     let blocked: Vec<Option<Blocked>> = scene

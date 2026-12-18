@@ -235,7 +235,8 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let at = self.locate(id, &target)?;
-                Ok(self.act(id, input::hover(at), observe, max_ms))
+                let reply = self.act(id, input::hover(at), observe, max_ms);
+                Ok(with_tail(reply, &scene::hover_lines(&self.latest)))
             }
             Request::TypeText {
                 target,
@@ -511,6 +512,8 @@ impl<A: eframe::App> Runner<A> {
             layers,
             scroll_areas: scene::scroll_areas(&self.ctx),
             pointer: scene::pointer_layers(&self.ctx),
+            tooltips: scene::tooltip_layers(&self.ctx),
+            hover: self.ctx.pointer_hover_pos(),
         };
         let scene = scene::build_with(&capture, &mut self.book);
         out.shapes = capture.shapes;
@@ -1305,6 +1308,12 @@ fn ref_gone(id: u64, r: &str, was: &Widget, here: Option<&Widget>, now: &Scene) 
 /// A reply with a note on a line before its text.
 fn with_note(mut reply: Reply, note: &str) -> Reply {
     reply.text = format!("{note}\n{}", reply.text);
+    reply
+}
+
+/// A reply with lines after its text.
+fn with_tail(mut reply: Reply, lines: &str) -> Reply {
+    reply.text = format!("{}\n{lines}", reply.text.trim_end());
     reply
 }
 
