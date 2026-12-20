@@ -437,7 +437,7 @@ fn limits(s: &Scene) -> String {
         "extra windows draw inside this one",
         "glow-only apps are unsupported",
         "images still loading show blank",
-        "lines, shapes, and plots show only their words",
+        "lines and curves show only their words, filled shapes their boxes",
     ];
     if s.pixels_per_point <= 1.0 {
         parts.push("text wraps as on a 1x screen");
@@ -539,11 +539,11 @@ fn inside(w: &Widget, root: &Widget) -> bool {
 /// Shown widgets carry a ref when they act; text reads by its words alone.
 fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
     let id = match (w.clickable, w.role.as_str()) {
-        (false, "label" | "text") => String::new(),
+        (false, "label" | "text" | "shape") => String::new(),
         _ => format!("{}:", w.r#ref),
     };
     let size = match w.role.as_str() {
-        "image" | "canvas" => format!(" {:.0}x{:.0}", w.rect.width(), w.rect.height()),
+        "image" | "canvas" | "shape" => format!(" {:.0}x{:.0}", w.rect.width(), w.rect.height()),
         _ => String::new(),
     };
     format!(

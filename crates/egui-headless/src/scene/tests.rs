@@ -2048,7 +2048,7 @@ fn rows_read_a_small_page() {
     assert_eq!(lines.next(), Some("scene 0 · 400x300 pt @1x · moving"));
     assert!(
         lines.next().is_some_and(|l| l.starts_with("limits: ")
-            && l.contains("lines, shapes, and plots show only their words")),
+            && l.contains("lines and curves show only their words, filled shapes their boxes")),
         "{text}"
     );
     assert!(text.contains("label \"To do\" @"), "{text}");
@@ -3523,5 +3523,80 @@ fn a_painted_label_under_a_later_bar_reads_covered() {
         kinds(&clear, "COVERED").is_empty(),
         "{:?}",
         kinds(&clear, "COVERED")
+    );
+}
+
+#[test]
+fn painted_shapes_read_as_rows_with_their_size_and_backgrounds_stay_out() {
+    let s = scene(|ui| {
+        page_bg(ui, Color32::WHITE);
+        let blue = Color32::from_rgb(40, 90, 160);
+        let painter = ui.painter();
+        painter.rect_filled(at(20.0, 40.0, 30.0, 80.0), 0.0, blue);
+        painter.circle_filled(pos2(150.0, 80.0), 20.0, blue);
+        painter.rect_filled(at(200.0, 40.0, 8.0, 8.0), 0.0, blue);
+        painter.rect_filled(at(240.0, 40.0, 120.0, 30.0), 4.0, Color32::LIGHT_GRAY);
+        painter.text(
+            pos2(250.0, 45.0),
+            egui::Align2::LEFT_TOP,
+            "Card",
+            egui::FontId::proportional(13.0),
+            Color32::BLACK,
+        );
+        // A header band a clip trims to the part right of its words.
+        let band = at(20.0, 200.0, 300.0, 28.0);
+        let trimmed = painter.with_clip_rect(at(200.0, 200.0, 120.0, 28.0));
+        trimmed.rect_filled(band, 0.0, Color32::LIGHT_GRAY);
+        painter.text(
+            pos2(30.0, 205.0),
+            egui::Align2::LEFT_TOP,
+            "Date",
+            egui::FontId::proportional(13.0),
+            Color32::BLACK,
+        );
+    });
+    let text = rows(&s);
+    assert!(text.contains("y40 | shape 30x80 \"\" @20-50"), "{text}");
+    assert!(text.contains("shape 40x40 \"\" @130-170"), "{text}");
+    assert_eq!(
+        text.matches("shape ").count(),
+        2,
+        "no swatch, card, or band: {text}"
+    );
+    let edges = edges(&s, &Filter::default());
+    assert!(!edges.contains("shape"), "{edges}");
+}
+
+/// Two bars drawn with the painter, the pointer on the first, and a card on the tooltip
+/// order at `card`.
+fn bar_card_at(card: Pos2) -> Scene {
+    let mut frame = capture(SIZE, move |ui| {
+        page_bg(ui, Color32::WHITE);
+        let blue = Color32::from_rgb(40, 90, 160);
+        ui.painter()
+            .rect_filled(at(20.0, 100.0, 40.0, 80.0), 0.0, blue);
+        ui.painter()
+            .rect_filled(at(200.0, 100.0, 40.0, 80.0), 0.0, blue);
+        egui::Area::new(egui::Id::unique("card"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .fixed_pos(card)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_size(vec2(60.0, 60.0));
+                    ui.label("Rent");
+                });
+            });
+    });
+    frame.hover = Some(pos2(40.0, 140.0));
+    build(&frame)
+}
+
+#[test]
+fn a_bar_under_a_cards_words_still_reads_as_a_shape() {
+    let text = rows(&bar_card_at(pos2(15.0, 105.0)));
+    assert!(
+        text.contains("y100 | shape 40x80 \"\"(covered) @20-60"),
+        "{text}"
     );
 }

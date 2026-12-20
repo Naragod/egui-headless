@@ -95,7 +95,7 @@ fn flatten(shape: &Shape, clip: Rect, transform: TSTransform, out: &mut Vec<Clip
 }
 
 /// The scene's own words for what it leaves out: paint drawn as a line or outline alone.
-const LINES_LIMIT: &str = "lines, shapes, and plots show only their words";
+const LINES_LIMIT: &str = "lines and curves show only their words, filled shapes their boxes";
 
 /// Paint the scene leaves to [`LINES_LIMIT`]: strokes with no fill of their own.
 fn is_line(s: &Shape) -> bool {

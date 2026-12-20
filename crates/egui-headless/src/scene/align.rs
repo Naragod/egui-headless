@@ -232,6 +232,7 @@ fn in_a_row(w: &Widget) -> bool {
         && w.shown.is_positive()
         && !w.is_window()
         && !w.is_scrollbar()
+        && !w.is_shape()
         && w.rect.height() <= TALL
 }
 

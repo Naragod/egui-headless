@@ -46,6 +46,7 @@ pub fn build(frame: &FrameCapture) -> Scene {
     fit_labels_to_words(&mut widgets, &texts);
     add_text_items(&mut widgets, &mut texts, &viewports);
     add_fill_items(&mut widgets, &fills, &viewports);
+    add_shape_items(&mut widgets, &mut fills, &texts, &viewports, screen);
     sort_widgets(&mut widgets, &mut texts, &mut fills);
     mark_faded_widgets(&mut widgets, &texts);
     list_parts(&mut widgets, &texts);
@@ -686,6 +687,7 @@ fn paint(
                 fills.push(Fill {
                     kind,
                     rect: moved.mul_rect(rect),
+                    ink: moved.mul_rect(shape.visual_bounding_rect()),
                     clip,
                     color,
                     order,
@@ -734,8 +736,17 @@ fn fill_of(shape: &Shape) -> Option<(FillKind, Rect, Color32)> {
         Shape::Text(t) => blank_background(t),
         Shape::QuadraticBezier(b) => shaped(b.fill, b.closed, b.visual_bounding_rect()),
         Shape::CubicBezier(b) => shaped(b.fill, b.closed, b.visual_bounding_rect()),
-        Shape::Mesh(m) if !m.is_empty() => Some((FillKind::Shape, m.calc_bounds(), Color32::WHITE)),
+        Shape::Mesh(m) if !m.is_empty() => Some((FillKind::Shape, m.calc_bounds(), mesh_color(m))),
         _ => None,
+    }
+}
+
+/// A plain mesh's colour: its first corner's, or none for a fade that runs to clear, like a
+/// list's edge fading over its rows, which marks nothing.
+fn mesh_color(m: &egui::epaint::Mesh) -> Color32 {
+    match m.vertices.iter().any(|v| v.color.a() == 0) {
+        true => Color32::TRANSPARENT,
+        false => m.vertices.first().map_or(Color32::TRANSPARENT, |v| v.color),
     }
 }
 
@@ -1257,6 +1268,82 @@ fn add_fill_items(widgets: &mut Vec<Widget>, fills: &[Fill], viewports: &[Viewpo
             layer: f.layer.or_else(|| owner.and_then(|w| w.layer)),
             ..paint_item(role, f.rect, shown, owner)
         };
+        widgets.push(item);
+    }
+}
+
+/// The smallest side and the least area a shape needs to read as one: a legend's swatch or a
+/// grid line is too small to aim at, and a page of them would bury the rows.
+const SHAPE_SIDE: f32 = 3.0;
+const SHAPE_AREA: f32 = 144.0;
+
+/// A filled shape no control accounts for, like a chart's bar or slice, becomes a widget of
+/// its own, so where it sits reads without a picture, and owns its fill, so what paints over
+/// it later reads as covering it. A box or a round that holds words or a widget is their
+/// background, not a mark, and stays out; a path or mesh's box is no guide to what it holds,
+/// so it stays in.
+fn add_shape_items(
+    widgets: &mut Vec<Widget>,
+    fills: &mut [Fill],
+    texts: &[TextRun],
+    viewports: &[Viewport],
+    screen: Rect,
+) {
+    let words = Grid::new(screen, texts.iter().map(TextRun::shown));
+    let boxes = Grid::new(
+        screen,
+        widgets.iter().map(|w| match w.id == 0 || w.hidden {
+            true => Rect::NOTHING,
+            false => w.shown,
+        }),
+    );
+    // The whole box, as a clip may trim a header band down to a sliver its words miss; and
+    // only what lies on its layer, as a card over a bar holds none of the bar's.
+    let holds = |f: &Fill| {
+        let r = f.rect;
+        let on = |l: Option<egui::LayerId>| f.layer.is_none() || l.is_none() || l == f.layer;
+        let held = |c: Pos2, l| r.contains(c) && on(l);
+        words
+            .over(r)
+            .any(|i| held(texts[i].shown().center(), texts[i].layer))
+            || boxes
+                .over(r)
+                .any(|i| held(widgets[i].shown.center(), widgets[i].layer))
+    };
+    // A window holds a chart drawn on it with no widget of its own.
+    let free = |f: &Fill| {
+        f.owner.is_none_or(|o| {
+            let w = &widgets[o];
+            w.is_window() || (w.rect.height() > ROW_TALL && !w.is_text_input())
+        })
+    };
+    let sized = |r: Rect| {
+        r.width().min(r.height()) >= SHAPE_SIDE
+            && r.area() >= SHAPE_AREA
+            && r.area() <= 0.25 * screen.area()
+    };
+    let marks: Vec<usize> = (0..fills.len())
+        .filter(|i| {
+            let f = &fills[*i];
+            matches!(f.kind, FillKind::Color | FillKind::Round | FillKind::Shape)
+                && f.color.a() > 0
+                && f.shown().is_positive()
+                && sized(f.rect)
+                && free(f)
+                && (f.kind == FillKind::Shape || !holds(f))
+        })
+        .collect();
+    for i in marks {
+        let f = &fills[i];
+        let owner = f.owner.map(|o| &widgets[o]);
+        let item = Widget {
+            viewport: owner
+                .and_then(|w| w.viewport)
+                .or_else(|| viewport_of(viewports, f.clip)),
+            layer: f.layer.or_else(|| owner.and_then(|w| w.layer)),
+            ..paint_item("shape", f.ink, f.ink.intersect(f.clip), owner)
+        };
+        fills[i].owner = Some(widgets.len());
         widgets.push(item);
     }
 }

@@ -144,6 +144,9 @@ pub enum FillKind {
 pub struct Fill {
     pub kind: FillKind,
     pub rect: Rect,
+    /// The box its paint covers as drawn, an outline included: a round's stroke runs past the
+    /// box it fills.
+    pub ink: Rect,
     pub clip: Rect,
     pub color: Color32,
     pub order: usize,
@@ -583,6 +586,11 @@ impl Widget {
 
     fn is_scrollbar(&self) -> bool {
         self.role == "scrollbar"
+    }
+
+    /// A painted mark, like a chart's bar: no part of the layout's rows or columns.
+    fn is_shape(&self) -> bool {
+        self.role == "shape"
     }
 
     pub fn is_disabled(&self) -> bool {

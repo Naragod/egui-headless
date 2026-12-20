@@ -96,7 +96,7 @@ pub fn edges(s: &Scene, filter: &Filter) -> String {
     let mut groups = Groups::new();
     let mut items: Vec<Item> = kept
         .iter()
-        .filter(|w| !w.is_scrollbar() && !w.is_window())
+        .filter(|w| !w.is_scrollbar() && !w.is_window() && !w.is_shape())
         .map(|w| Item {
             rect: w.rect,
             what: named(w),
