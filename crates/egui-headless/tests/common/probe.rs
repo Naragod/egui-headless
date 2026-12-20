@@ -3,7 +3,8 @@
 //! panics on demand, a button that holds the UI thread until a file appears, and buttons
 //! that open a link, copy, and send window commands, a button under a box that takes its
 //! clicks, two lists that take clicks, one with room to spare and one full of words, a
-//! card on the tooltip order that opens over a button, and slow frames on demand.
+//! card on the tooltip order that opens over a button, slow frames on demand, and a chart
+//! drawn with the painter on one named box.
 
 use eframe::egui;
 use serde_json::json;
@@ -146,6 +147,31 @@ impl Probe {
             });
     }
 
+    /// A chart drawn with the painter on one clickable box named for its parts, as a ring is:
+    /// a bar for each part, and its name and share painted beside it.
+    fn chart(ui: &mut egui::Ui) {
+        let at = egui::Rect::from_min_size(egui::pos2(900.0, 20.0), egui::vec2(300.0, 160.0));
+        let response = ui.interact(at, egui::Id::unique("chart"), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Spending: Rent, Food")
+        });
+        let painter = ui.painter_at(at);
+        let ink = ui.visuals().text_color();
+        for (i, (name, share)) in [("Rent", "60%"), ("Food", "40%")].iter().enumerate() {
+            let left = at.left() + 20.0 + 140.0 * i as f32;
+            let bar = egui::Rect::from_min_size(
+                egui::pos2(left, at.top() + 40.0),
+                egui::vec2(40.0, 100.0),
+            );
+            painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(40, 90, 160));
+            let font = egui::FontId::proportional(13.0);
+            let name_at = egui::pos2(bar.right() + 6.0, bar.top());
+            painter.text(name_at, egui::Align2::LEFT_TOP, *name, font.clone(), ink);
+            let share_at = name_at + egui::vec2(0.0, 18.0);
+            painter.text(share_at, egui::Align2::LEFT_TOP, *share, font, ink);
+        }
+    }
+
     fn wake_delay_ms(&self) -> Option<u128> {
         let woke = (*self.woke.lock().expect("woke"))?;
         Some(self.seen?.duration_since(woke).as_millis())
@@ -227,6 +253,7 @@ impl eframe::App for Probe {
                 "Train pass for the whole month",
             ];
             self.list(ui, "Full list", 45.0, &full);
+            Self::chart(ui);
         });
     }
 }

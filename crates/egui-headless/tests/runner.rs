@@ -664,3 +664,30 @@ fn many_hovers_come_back_in_one_reply_each_with_its_card() {
         "{after}"
     );
 }
+
+#[test]
+fn a_chart_painted_on_one_named_box_lists_its_words_and_bars() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let part = c
+        .ok(json!({ "op": "scene", "region": [880, 0, 400, 200] }))
+        .text;
+    assert!(
+        part.contains(":button \"Spending: Rent, Food\" @900-1200"),
+        "{part}"
+    );
+    for words in [
+        "\"Rent\" @966-",
+        "\"60%\" @966-",
+        "\"Food\" @1106-",
+        "\"40%\" @1106-",
+    ] {
+        assert!(part.contains(&format!("text {words}")), "{words}: {part}");
+    }
+    for bar in ["@920-960", "@1060-1100"] {
+        assert!(
+            part.contains(&format!("y60 | shape 40x100 \"\" {bar}")),
+            "{bar}: {part}"
+        );
+    }
+}
