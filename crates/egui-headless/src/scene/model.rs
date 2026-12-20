@@ -1161,7 +1161,7 @@ fn runs_by_owner(texts: &[TextRun]) -> HashMap<usize, Vec<usize>> {
 }
 
 /// An unnamed widget takes the words it paints, like a button drawn with a painter. A run
-/// its words hold is listed under it.
+/// its words hold is listed under it, unless the widget paints its words apart.
 fn name_from_paint(widgets: &mut [Widget], texts: &mut [TextRun]) {
     for (o, runs) in runs_by_owner(texts) {
         let w = &mut widgets[o];
@@ -1171,6 +1171,9 @@ fn name_from_paint(widgets: &mut [Widget], texts: &mut [TextRun]) {
                 .map(|i| texts[*i].text.trim())
                 .collect::<Vec<_>>()
                 .join(" ");
+        }
+        if paints_apart(w, runs.len()) {
+            continue;
         }
         for i in runs {
             let t = &mut texts[i];
@@ -1184,6 +1187,13 @@ fn name_from_paint(widgets: &mut [Widget], texts: &mut [TextRun]) {
             }
         }
     }
+}
+
+/// A tall widget that paints two or more runs of words, like a chart with its callouts: each
+/// run reads as a row of its own with its own box, since folded into the widget's words it
+/// would lose its place, and a long name cuts the later ones off.
+fn paints_apart(w: &Widget, runs: usize) -> bool {
+    runs > 1 && w.rect.height() > ROW_TALL && !w.is_window() && !w.is_text_input()
 }
 
 /// A label sits where its words are drawn. egui gives some labels the box of a larger

@@ -3418,3 +3418,91 @@ fn edges_skip_an_inset_in_a_frame_and_words_on_another_layer() {
     );
     assert!(!text.contains("near miss"), "{text}");
 }
+
+// ---- painted chart labels ----
+
+/// A chart drawn with the painter on one clickable box named for its slices, as a ring is:
+/// a bar, and callouts painted at `callouts`, each its words and its place in the box.
+fn painted_chart(callouts: &'static [(&'static str, f32, f32)]) -> Scene {
+    chart_with_bar_last(callouts, false)
+}
+
+/// [`painted_chart`]; with `bar_last`, the bar is painted after the callouts.
+fn chart_with_bar_last(callouts: &'static [(&'static str, f32, f32)], bar_last: bool) -> Scene {
+    scene(move |ui| {
+        page_bg(ui, Color32::WHITE);
+        let (rect, response) = ui.allocate_exact_size(vec2(300.0, 160.0), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, "Spending: Groceries, Rent")
+        });
+        let painter = ui.painter_at(rect);
+        let bar = Rect::from_min_size(rect.min + vec2(120.0, 40.0), vec2(40.0, 80.0));
+        let ink = Color32::from_rgb(40, 90, 160);
+        if !bar_last {
+            painter.rect_filled(bar, 0.0, ink);
+        }
+        for (words, x, y) in callouts {
+            painter.text(
+                rect.min + vec2(*x, *y),
+                egui::Align2::LEFT_TOP,
+                *words,
+                egui::FontId::proportional(13.0),
+                Color32::from_gray(30),
+            );
+        }
+        if bar_last {
+            painter.rect_filled(bar, 0.0, ink);
+        }
+    })
+}
+
+#[test]
+fn painted_chart_labels_read_as_rows_with_their_own_edges() {
+    let s = painted_chart(&[("Groceries", 10.0, 10.0), ("Rent", 220.0, 130.0)]);
+    let text = rows(&s);
+    let chart = s
+        .widgets
+        .iter()
+        .find(|w| w.role == "button")
+        .expect("the chart");
+    assert!(
+        text.contains(&format!(
+            "{}:button \"Spending: Groceries, Rent\" @",
+            chart.r#ref
+        )),
+        "{text}"
+    );
+    let groceries = text
+        .lines()
+        .find(|l| l.contains("text \"Groceries\""))
+        .unwrap_or_else(|| panic!("a row of its own: {text}"));
+    let x = chart.rect.min.x;
+    assert!(
+        groceries.starts_with(&format!("y{:.0} |", chart.rect.min.y + 10.0))
+            && groceries.contains(&format!("@{:.0}-", x + 10.0)),
+        "{groceries}"
+    );
+    assert!(
+        text.contains(&format!("text \"Rent\" @{:.0}-", x + 220.0)),
+        "{text}"
+    );
+    assert!(chart.parts.is_empty(), "{:?}", chart.parts);
+}
+
+#[test]
+fn painted_labels_on_one_chart_that_touch_read_overlap() {
+    let s = painted_chart(&[("Groceries", 10.0, 10.0), ("Rent", 40.0, 14.0)]);
+    let overlap = kinds(&s, "OVERLAP");
+    assert!(
+        overlap
+            .iter()
+            .any(|(_, d)| d.starts_with("\"Groceries\" and \"Rent\"")),
+        "{overlap:?}"
+    );
+    let apart = painted_chart(&[("Groceries", 10.0, 10.0), ("Rent", 220.0, 130.0)]);
+    assert!(
+        kinds(&apart, "OVERLAP").is_empty(),
+        "{:?}",
+        kinds(&apart, "OVERLAP")
+    );
+}
