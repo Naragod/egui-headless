@@ -25,6 +25,7 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - Put steps that go together in one `ui_batch`: a Tab walk, fill and submit, open then check then close. Steps before the last read nothing; one reply comes back. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`. A whole scene is about 900 tokens on a small app and 3,900 on a busy page.
 - `most of the page changed: 4 new, 89 gone` is a summary: the diff would have run longer than the scene. It keeps focus, the first new rows, and every new flag. Read the part you need next.
+- Grade a page of hovers with one `ui_hover_many`, not a `ui_hover` each.
 - A picture costs about 1,300 tokens at 1280x780; `{"region": [x, y, w, h]}` takes the part you need, about 80 tokens for a 300x200 card. Take one for color, icons, chart shapes, or a last proof. Never take one to read words the scene gives. `{"path": "shots/card.png"}` saves it with no image tokens, making the folder.
 
 ## Rules of thumb
@@ -32,6 +33,9 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - A wrong number looks fine to the flags. Work out what a count or total should be and compare.
 - A diff covers all since your last read: a diff, a `ui_scene` whole or in part, `ui_find`, `ui_wait_for`, or `ui_edges`. `observe: "none"` leaves that start alone.
 - `ui_hover` ends with `tooltip: "lead" · y33 @59-252 · 193 pt wide · 1 line · 4 pt below wkrwas4 button "Help"`, or `tooltip: none`. `HOVER_WALL` flags a tooltip of 3+ lines of words with no column of figures, or a lead that wraps.
+- Many hovers: one `ui_hover_many {"targets": ["wkrwas4", [330, 320]]}`. One line each: `1 wkrwas4: "lead" · ... · 1 line · ...`, or `no tooltip`, with its new flags under it.
+- Rows under an open tooltip read `(covered)` but raise no flag. `COVERED` on a tooltip means it hides what it is shown for, like a card over the bar it explains: a real fault.
+- Charts: painted words read as `text "Rent" @966-994` rows, and filled bars and slices as `shape 40x100 "" @920-960` (width x height, then edges). Aim a hover at a shape by `x` and `y`; a slice's box is not the slice.
 - Long words cut at 100 characters with `[...]`; `"full": true` on `ui_scene` or `ui_find` prints them whole.
 - `ui_edges` lists the left and right edges boxes share and calls out a near miss: an edge a few points off a column.
 - `(faded)` words were faded by a hover on purpose; they skip the contrast check.
