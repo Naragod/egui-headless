@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "egui-headless"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "accesskit",
  "ahash",
@@ -972,7 +972,7 @@ dependencies = [
 
 [[package]]
 name = "egui-headless-mcp"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "egui-headless",
  "libc",
