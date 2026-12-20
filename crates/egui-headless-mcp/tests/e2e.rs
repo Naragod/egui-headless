@@ -1045,6 +1045,12 @@ fn design_reads_on_the_demo_app() {
     let part_text = text(&part);
     assert!(part_text.contains("\"Work 2\"(faded)"), "{part_text}");
     assert!(!part_text.contains("LOW_CONTRAST"), "{part_text}");
+    // The chart's bars read as shapes with their size, so a hover can aim at one.
+    assert_eq!(
+        part_text.matches("| shape 67x70 \"\" @").count(),
+        3,
+        "{part_text}"
+    );
     // The next diff runs from that region read.
     let number = part_text
         .strip_prefix("scene ")
