@@ -249,6 +249,7 @@ impl<A: eframe::App> Runner<A> {
                 let reply = self.act(id, input::hover(at), observe, max_ms);
                 Ok(with_tail(reply, &scene::hover_lines(&self.latest)))
             }
+            Request::HoverMany { targets, max_ms } => Ok(self.hover_many(id, &targets, max_ms)),
             Request::TypeText {
                 target,
                 text,
@@ -752,6 +753,52 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
+    /// Hovers each target in turn and lists what each shows: its tooltips and the flags its
+    /// hover raised since the last read. A target it cannot reach gets its refusal and the
+    /// rest go on. The next diff runs from the last hover, and the tooltips the hovers showed
+    /// stay out of the next read's seen words: this reply named them.
+    fn hover_many(&mut self, id: u64, targets: &[Target], max_ms: u64) -> Reply {
+        let before = self.last_read.clone();
+        let seen_before: HashSet<u64> = self.seen_since_read.keys().copied().collect();
+        let mut tips: HashSet<u64> = HashSet::new();
+        let mut settled = true;
+        let mut lines = Vec::with_capacity(targets.len());
+        for (i, target) in targets.iter().enumerate() {
+            let head = format!("{} {}", i + 1, target_words(target));
+            let at = match target {
+                Target::Ref(r) => self.aim(id, r, true),
+                Target::Point(point) => self.point(id, *point),
+            };
+            let at = match at {
+                Ok(at) => at,
+                Err(refused) => {
+                    lines.push(format!("{head}: {}", refusal(&refused)));
+                    continue;
+                }
+            };
+            self.queue.extend(input::hover(at));
+            self.play();
+            settled = self.settle(max_ms);
+            let still = match settled {
+                true => "",
+                false => " · moving",
+            };
+            let card = scene::hover_card(&before, &self.latest);
+            lines.push(format!("{head}{still}: {card}"));
+            tips.extend(tooltip_places(&self.latest));
+        }
+        self.seen_since_read
+            .retain(|p, _| seen_before.contains(p) || !tips.contains(p));
+        let s = self.rebase(settled);
+        let text = format!(
+            "scene {} · {} hovers\n{}",
+            s.header.number,
+            targets.len(),
+            lines.join("\n")
+        );
+        read_reply(id, text, &s)
+    }
+
     /// A drag that stops at each fraction of the way in `stops`, button down, and says what
     /// changed by each stop; the end replies as `observe` asks.
     fn drag(
@@ -1130,6 +1177,34 @@ fn cause_text(c: &egui::RepaintCause) -> String {
 /// A region `[x, y, w, h]` from the wire as a box.
 fn region_rect([x, y, w, h]: [f32; 4]) -> Rect {
     Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+}
+
+/// A target as a reply names it: its ref, or its point.
+fn target_words(target: &Target) -> String {
+    match target {
+        Target::Ref(r) => r.clone(),
+        Target::Point([x, y]) => format!("{x},{y}"),
+    }
+}
+
+/// A refused reply as one line: its kind, then its words, as a failed call reads.
+fn refusal(reply: &Reply) -> String {
+    let kind = reply
+        .error
+        .as_ref()
+        .and_then(|k| serde_json::to_value(k).ok())
+        .and_then(|k| k.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "error".to_owned());
+    format!("{kind}: {}", reply.text)
+}
+
+/// Where each widget on a tooltip sits, as the seen list keys it.
+fn tooltip_places(s: &Scene) -> Vec<u64> {
+    s.widgets
+        .iter()
+        .filter(|w| s.tooltips.iter().any(|t| w.layer == Some(t.layer)))
+        .map(place)
+        .collect()
 }
 
 fn bad_request(id: u64, text: impl Into<String>) -> Reply {

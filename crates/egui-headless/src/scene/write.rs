@@ -127,6 +127,17 @@ pub fn key_diff(before: &Scene, after: &Scene) -> String {
     diff_with(before, after, true)
 }
 
+/// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
+/// raised since `before`, the last read, on a line of its own.
+pub fn hover_card(before: &Scene, after: &Scene) -> String {
+    let mut out = tooltip::cards(after);
+    for f in fresh_flags(before, after) {
+        let severity = format!("{:?}", f.severity).to_lowercase();
+        let _ = write!(out, "\n  ! {severity} {} {}", f.kind, f.detail);
+    }
+    out
+}
+
 /// Where keyboard focus is, as a reply's line: `focus` and the widget, or `focus none`.
 pub fn focus_line(s: &Scene) -> String {
     format!("focus {}", focus_words(s))

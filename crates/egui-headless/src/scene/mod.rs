@@ -17,7 +17,7 @@ pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::RefBook;
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
-pub use write::{diff, find, find_with, focus_line, holds_words, key_diff, write};
+pub use write::{diff, find, find_with, focus_line, holds_words, hover_card, key_diff, write};
 
 use crate::protocol::Severity;
 use egui::epaint::ClippedShape;

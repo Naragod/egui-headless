@@ -2,7 +2,9 @@
 //! every request, and a watchdog that answers when the app's own code holds the UI thread.
 
 use crate::journal::{self, Journal};
-use crate::protocol::{Envelope, ErrorKind, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply, Request};
+use crate::protocol::{
+    Envelope, ErrorKind, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply, Request,
+};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read as _, Write};
@@ -321,6 +323,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         Request::Scene { max_ms, .. }
         | Request::Click { max_ms, .. }
         | Request::Hover { max_ms, .. }
+        | Request::HoverMany { max_ms, .. }
         | Request::TypeText { max_ms, .. }
         | Request::PressKey { max_ms, .. }
         | Request::Scroll { max_ms, .. }
@@ -342,6 +345,18 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
     }
     if let Request::Drag { frames_at, .. } = request {
         check_stops(frames_at)?;
+    }
+    if let Request::HoverMany { targets, .. } = request {
+        check_hovers(targets.len())?;
+    }
+    Ok(())
+}
+
+fn check_hovers(count: usize) -> Result<(), String> {
+    if count == 0 || count > MAX_HOVERS {
+        return Err(format!(
+            "targets takes 1 to {MAX_HOVERS} refs or points; got {count}"
+        ));
     }
     Ok(())
 }
@@ -647,6 +662,19 @@ mod tests {
             let r = answer(&line, "t", &tx, &shared());
             assert_eq!(r.error, Some(ErrorKind::BadRequest), "{stops}: {}", r.text);
             assert!(r.text.contains("frames_at"), "{}", r.text);
+        }
+    }
+
+    #[test]
+    fn hovers_past_the_limit_or_none_are_refused_without_the_ui() {
+        let (tx, _rx) = mpsc::channel();
+        let point = r#"{"point":[1,1]}"#;
+        let too_many = vec![point; MAX_HOVERS + 1].join(",");
+        for targets in [String::new(), too_many] {
+            let line = format!(r#"{{"token":"t","id":8,"op":"hover_many","targets":[{targets}]}}"#);
+            let r = answer(&line, "t", &tx, &shared());
+            assert_eq!(r.error, Some(ErrorKind::BadRequest), "{}", r.text);
+            assert!(r.text.starts_with("targets takes 1 to "), "{}", r.text);
         }
     }
 

@@ -612,3 +612,55 @@ fn a_hover_waits_out_the_tooltip_when_frames_run_slow() {
         .text;
     assert!(tip.contains("\ntooltip: \"Probe tip\""), "{tip}");
 }
+
+#[test]
+fn many_hovers_come_back_in_one_reply_each_with_its_card() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let (hover, card) = (c.ref_of("button", "Hover me"), c.ref_of("button", "Card"));
+    let targets = json!([
+        by_ref(&hover),
+        by_ref(&card),
+        at(2.0, 2.0),
+        by_ref("wnone00")
+    ]);
+    let reply = c.ok(json!({ "op": "hover_many", "targets": targets }));
+    let lines: Vec<&str> = reply.text.lines().collect();
+    assert!(
+        lines[0].starts_with("scene ") && lines[0].ends_with(" · 4 hovers"),
+        "{}",
+        reply.text
+    );
+    assert!(
+        lines[1].starts_with(&format!("1 {hover}: \"Probe tip\" · y"))
+            && lines[1].contains(" pt wide · 1 line · ")
+            && lines[1].ends_with(&format!("below {hover} button \"Hover me\"")),
+        "{}",
+        reply.text
+    );
+    assert!(
+        lines[2].starts_with(&format!("2 {card}: \"Card tip\" · ")),
+        "{}",
+        reply.text
+    );
+    assert_eq!(lines[3], "3 2,2: no tooltip", "{}", reply.text);
+    assert!(
+        lines[4].starts_with("4 wnone00: bad_request: "),
+        "{}",
+        reply.text
+    );
+    // The next diff runs from the last hover, and lists no tooltip the reply named as seen.
+    let number = lines[0].split(' ').nth(1).expect("a scene number");
+    let after = c.ok(json!({ "op": "hover", "target": at(2.0, 2.0) })).text;
+    assert!(
+        after.starts_with(&format!(
+            "scene {} since {number} ",
+            number.parse::<u64>().expect("n") + 1
+        )),
+        "{after}"
+    );
+    assert!(
+        !after.contains("Probe tip") && !after.contains("Card tip"),
+        "{after}"
+    );
+}

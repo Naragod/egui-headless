@@ -136,6 +136,9 @@ pub struct Modifiers {
 pub const DEFAULT_MAX_MS: u64 = 1500;
 /// The longest `max_ms` a request may ask for; past it the request is refused as `BadRequest`.
 pub const MAX_WAIT_MS: u64 = 60_000;
+/// The most targets one `HoverMany` may hover: each waits out a tooltip, so the call stays
+/// within a few minutes.
+pub const MAX_HOVERS: usize = 60;
 
 fn default_max_ms() -> u64 {
     DEFAULT_MAX_MS
@@ -206,6 +209,13 @@ pub enum Request {
         target: Target,
         #[serde(default)]
         observe: Observe,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// Hover each target in turn, waiting out the tooltip delay at each, `max_ms` at most, and
+    /// list what each shows: its tooltip, or `tooltip: none`, and the flags its hover raised.
+    HoverMany {
+        targets: Vec<Target>,
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
@@ -405,6 +415,10 @@ mod tests {
         assert!(matches!(click, Request::Click { target, .. } if target == point));
         let hover = parse(r#""op":"hover","target":{"point":[80.5,320.25]}"#);
         assert!(matches!(hover, Request::Hover { target, .. } if target == point));
+        let many = parse(r#""op":"hover_many","targets":[{"point":[80.5,320.25]},{"ref":"w1"}]"#);
+        assert!(
+            matches!(many, Request::HoverMany { targets, max_ms: 1500 } if targets[0] == point)
+        );
         let typed = parse(r#""op":"type_text","target":{"point":[80.5,320.25]},"text":"a""#);
         assert!(matches!(typed, Request::TypeText { target, .. } if target == point));
         let scroll =

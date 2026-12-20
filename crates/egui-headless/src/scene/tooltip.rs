@@ -307,6 +307,19 @@ pub fn hover_lines(s: &Scene) -> String {
         .join("\n")
 }
 
+/// [`hover_lines`] for one hover among many: `"lead" · facts`, or `no tooltip`; a second
+/// tooltip goes on a line of its own.
+pub(super) fn cards(s: &Scene) -> String {
+    if s.tooltips.is_empty() {
+        return "no tooltip".to_owned();
+    }
+    s.tooltips
+        .iter()
+        .map(|t| format!("\"{}\" · {}", words(t.lead.trim()), facts(s, t)))
+        .collect::<Vec<_>>()
+        .join("\n  ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
