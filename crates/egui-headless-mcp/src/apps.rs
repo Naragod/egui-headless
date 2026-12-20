@@ -388,16 +388,19 @@ impl App {
 }
 
 /// How long a request may take before the call gives up: its own wait, once more for each
-/// stop a drag makes, plus room for a slow frame.
+/// stop a drag makes and each target a hover list names, plus room for slow frames: one
+/// second for each hover's own frames, and ten for the rest.
 fn reply_wait(request: &Request) -> Duration {
-    let waits = match request {
-        Request::Drag { frames_at, .. } => frames_at.len() as u64 + 1,
-        _ => 1,
+    let (waits, frames) = match request {
+        Request::Drag { frames_at, .. } => (frames_at.len() as u64 + 1, 0),
+        Request::HoverMany { targets, .. } => (targets.len() as u64, targets.len() as u64),
+        _ => (1, 0),
     };
     let max_ms = match request {
         Request::Scene { max_ms, .. }
         | Request::Click { max_ms, .. }
         | Request::Hover { max_ms, .. }
+        | Request::HoverMany { max_ms, .. }
         | Request::TypeText { max_ms, .. }
         | Request::PressKey { max_ms, .. }
         | Request::Scroll { max_ms, .. }
@@ -407,7 +410,7 @@ fn reply_wait(request: &Request) -> Duration {
         | Request::Command { max_ms, .. } => *max_ms,
         _ => 0,
     };
-    Duration::from_millis(max_ms * waits) + Duration::from_secs(10)
+    Duration::from_millis(max_ms * waits) + Duration::from_secs(10 + frames)
 }
 
 /// A short name for an app: cargo's `--example`, `--bin`, or `-p` value, else the program's.
@@ -793,6 +796,15 @@ mod tests {
             reply_wait(&drag),
             Duration::from_secs(16),
             "each stop settles too"
+        );
+        let hovers = Request::HoverMany {
+            targets: vec![egui_headless::protocol::Target::Point([1.0, 1.0]); 4],
+            max_ms: 1500,
+        };
+        assert_eq!(
+            reply_wait(&hovers),
+            Duration::from_secs(20),
+            "each hover settles, with a second for its frames"
         );
     }
 

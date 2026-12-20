@@ -324,7 +324,7 @@ fn read_pids(file: &std::path::Path) -> (i32, i32) {
     )
 }
 
-const TOOLS: [&str; 22] = [
+const TOOLS: [&str; 23] = [
     "app_start",
     "app_attach",
     "app_stop",
@@ -338,6 +338,7 @@ const TOOLS: [&str; 22] = [
     "ui_screenshot",
     "ui_click",
     "ui_hover",
+    "ui_hover_many",
     "ui_type_text",
     "ui_press_key",
     "ui_scroll",
@@ -1059,6 +1060,28 @@ fn design_reads_on_the_demo_app() {
         .to_owned();
     let next = ok(mcp.call("ui_hover", json!({"x": 420, "y": 320})));
     assert!(next.contains(&format!(" since {number} ")), "{next}");
+
+    // Many hovers in one call: each target's tooltip, its flags, and a point with none.
+    let many = ok(mcp.call(
+        "ui_hover_many",
+        json!({"targets": [help, details, [330, 320], [600, 20]]}),
+    ));
+    let lines: Vec<&str> = many.lines().collect();
+    assert!(lines[0].ends_with(" · 4 hovers"), "{many}");
+    assert!(
+        lines[1].starts_with(&format!("1 {help}: \"Opens a short guide to the app\" · ")),
+        "{many}"
+    );
+    assert!(
+        lines[2].starts_with(&format!("2 {details}: \"Shows more"))
+            && lines[3].starts_with("  ! warn HOVER_WALL tooltip lead \"Shows more"),
+        "{many}"
+    );
+    assert!(
+        lines[4].starts_with("3 330,320: \"Home\" · ") && lines[4].contains("3 lines"),
+        "{many}"
+    );
+    assert_eq!(lines[5], "4 600,20: no tooltip", "{many}");
 
     // Edges: the page's columns, and no near miss on the demo.
     let edges = ok(mcp.call("ui_edges", json!({})));

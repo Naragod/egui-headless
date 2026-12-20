@@ -82,7 +82,8 @@ impl Spot {
     }
 }
 
-/// A target given inline, for tools with two of them.
+// A target given inline, for tools that take a list or two of them. A plain comment, so the
+// tool list carries no description for it: the schema says string or pair.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum At {
@@ -522,6 +523,33 @@ impl ToRequest for HoverArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct HoverManyArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    // 1 to 60; the refusal names the limit, which keeps the tool list short.
+    pub targets: Vec<At>,
+    /// Most ms to wait at each for its tooltip. Default 1500, at most 60000.
+    #[serde(default)]
+    pub max_ms: Option<u64>,
+}
+
+impl ToRequest for HoverManyArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        let count = self.targets.len();
+        if count == 0 || count > wire::MAX_HOVERS {
+            return Err(ArgError(format!(
+                "targets takes 1 to {} refs or points; got {count}",
+                wire::MAX_HOVERS
+            )));
+        }
+        Ok(Request::HoverMany {
+            targets: self.targets.into_iter().map(Target::from).collect(),
+            max_ms: max_ms(self.max_ms)?,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct TypeTextArgs {
     #[serde(flatten)]
     pub pick: Pick,
@@ -602,11 +630,9 @@ impl ToRequest for ScrollArgs {
 pub struct DragArgs {
     #[serde(flatten)]
     pub pick: Pick,
-    /// A ref or [x, y].
     pub from: At,
-    /// A ref or [x, y].
     pub to: At,
-    /// Fractions of the way, like [0.5], to pause at with a diff each.
+    /// Like [0.5]: pause there for a diff.
     #[serde(default)]
     pub frames_at: Vec<f32>,
     #[serde(flatten)]
@@ -1050,6 +1076,24 @@ mod tests {
                 observe: Observe::None,
                 max_ms: DEFAULT_MAX_MS
             })
+        );
+    }
+
+    #[test]
+    fn hover_many_maps_refs_and_points_and_refuses_an_empty_list() {
+        assert_eq!(
+            parse::<HoverManyArgs>(json!({"targets": ["w1", [10.5, 20]], "max_ms": 900})),
+            Ok(Request::HoverMany {
+                targets: vec![Target::Ref("w1".into()), Target::Point([10.5, 20.0])],
+                max_ms: 900
+            })
+        );
+        let empty = parse::<HoverManyArgs>(json!({"targets": []}));
+        assert_eq!(
+            empty,
+            Err(ArgError(
+                "targets takes 1 to 60 refs or points; got 0".into()
+            ))
         );
     }
 

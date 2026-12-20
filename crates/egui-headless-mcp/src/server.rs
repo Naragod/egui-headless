@@ -161,7 +161,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Left and right edges boxes share, and edges a few points off one. Example: {} or {\"region\": [0, 0, 640, 200]}"
+        description = "Side edges boxes share, and edges a few points off one. Example: {} or {\"region\": [0, 0, 640, 200]}"
     )]
     async fn ui_edges(&self, Parameters(a): Parameters<EdgesArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
@@ -185,6 +185,13 @@ impl Server {
         description = "Hover a ref or a point; ends with the tooltip, or tooltip: none. Example: {\"ref\": \"w3f9ak2\"}"
     )]
     async fn ui_hover(&self, Parameters(a): Parameters<HoverArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(
+        description = "Hover each ref or point; a line each: tooltip, new flags. Example: {\"targets\": [\"w3f9ak2\", [330, 320]]}"
+    )]
+    async fn ui_hover_many(&self, Parameters(a): Parameters<HoverManyArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
     }
 
