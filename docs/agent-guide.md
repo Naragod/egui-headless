@@ -138,6 +138,8 @@ y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @9
 | `(off)`, `(on,hidden)` | States: `on`, `off`, `open`, `closed`, `disabled`, `focused`, `elided`, `hidden`, `partly hidden`, `covered` (under a window, or a modal or a pop-up's backdrop that takes its clicks), `faded` (see below), and in `ui_find` `unpainted` |
 | `="Home"` | The value a field or picker holds |
 | `["Add a task" @55-115, "Enter" @227-259]` | A control that draws its words in two or more runs, like a row that is one button, lists each run with its edges, so a gap or an empty column shows |
+| `text "Rent" @966-994` | Words drawn with the painter, like a chart's callouts and axis words. A chart taller than a row that draws two or more runs of words lists each as a row of its own, even when its name holds them |
+| `shape 67x70 "" @300-367` | A filled shape no control owns, like a chart's bar or slice: its width and height, then its edges. Aim a hover at it by `x` and `y` |
 | `tooltip y33 @59-252 · 193 pt wide · 1 line · 4 pt below wkrwas4 button "Help"` | A tooltip: the rows under it are its own. See [Hovers and tooltips](#hovers-and-tooltips) |
 | `(31 more rows below the list at y86-306; scroll or use find)` | Rows scrolled out of view |
 
@@ -232,7 +234,7 @@ A diff of 1,000 characters or less, or one shorter than the whole scene, always 
 | `UNLABELLED` | A clickable thing with no name | Give it words or a label |
 | `MISSING_GLYPH` | A letter the font lacks | Add a font that has it |
 | `MISALIGNED` | Text off the line its neighbors share, or items in one row at different heights | Fix the alignment or the row's layout |
-| `COVERED` | A widget mostly hidden under a window or other paint, or under a box that takes its clicks and draws nothing. Controls under a modal or a pop-up's backdrop share one flag: `7 controls lie under a modal; ...` | Expected while a window or modal is open; a fault if not |
+| `COVERED` | A widget mostly hidden under a window or other paint, or under a box that takes its clicks and draws nothing. Controls under a modal or a pop-up's backdrop share one flag: `7 controls lie under a modal; ...`. Words drawn under later paint of their own layer, like a label under a bar: `text "Rent" y60 @966-994 40% hidden under later paint`. A tooltip, only over what it is shown for: `tooltip "Rent" covers 60% of shape 40x80 y100 @20-60, what it is shown for` | Expected while a window or modal is open; a fault if not. A tooltip over what it explains is always a fault |
 | `PLACEHOLDER` | Leftover text like "Lorem" or "TODO:" | Replace it |
 | `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps | Cut it to a short lead, or set its figures in a column |
 
@@ -271,6 +273,27 @@ y310 | label "Done" @297-328 | label "0" @345-352
 Lines count words side by side as one. The figures `2` and `0` line up in a column, so this tooltip is no wall though it runs 3 lines.
 
 A tooltip or card the app shows may lie over the widget you hover next. `ui_hover` on that widget's ref points at its middle anyway, since moving the pointer is what closes the card. A click on it is still refused while the card covers it.
+
+A tooltip you hovered for lies over the page by design. The rows under it read `(covered)`, since a click there lands on the card, but no `COVERED` flag names them. The flag fires only when the tooltip hides what it is shown for: its widget, or for a chart or a card at the pointer, the part under the pointer, like a bar. A card over the figure it explains reads `! warn COVERED tooltip "Rent" covers 60% of shape 40x80 y100 @20-60, what it is shown for`.
+
+### Many hovers in one call
+
+`ui_hover_many` hovers each ref or point in turn, waits out the tooltip at each, and answers once: a line for each, with its tooltip's lead, place, width, and lines, or `no tooltip`, and under it each flag new since your last read. A page of 30 hovers costs one call.
+
+```
+ui_hover_many {"targets": ["wkrwas4", "wfk5zqd", [330, 320], [600, 20]]}
+```
+
+```
+scene 3 · 4 hovers
+1 wkrwas4: "Opens a short guide to the app" · y33 @59-252 · 193 pt wide · 1 line · 4 pt below wkrwas4 button "Help"
+2 wfk5zqd: "Shows more about each task, like when you added it, which list it sits on, and whether it is urgent.[...]" · y381 @8-516 · 508 pt wide · 2 lines · 4 pt below wfk5zqd button "Details"
+  ! warn HOVER_WALL tooltip lead "Shows more about each task, like when you added it, which list it sits on, and whether it is urgent.[...]" wraps to 2 lines
+3 330,320: "Home" · y357 @290-392 · 102 pt wide · 3 lines · 4 pt below its widget at y263 @290-550
+4 600,20: no tooltip
+```
+
+A target it cannot reach, like a gone ref, gets its refusal on its line, and the rest go on. `max_ms` is the wait at each one. It takes 1 to 60 targets. The next diff runs from the last hover, and the tooltips the reply named stay out of the next `seen since last read`.
 
 ## Edges
 
@@ -333,7 +356,7 @@ Each action and read waits for the screen to settle, up to `max_ms` (default 150
 ## What the scene cannot see
 
 - **Wrong numbers.** A total that does not add up looks fine. Work out what it should be and compare.
-- **Painted shapes.** Lines, bars, and plots drawn with the painter show only their words. Use `ui_screenshot` with a `region` to see them.
+- **How paint looks.** A filled shape, like a bar or a slice, shows only its box: a ring's slice is not its box. Lines and curves show nothing. Use `ui_screenshot` with a `region` to see them.
 - **Colors and icons.** The scene names text and controls, not how they look, other than the contrast flag.
 - **Extra windows.** They draw inside the main window.
 - **Loading images.** They show as blank.
@@ -352,6 +375,7 @@ Each call is a turn, and each turn reads the whole talk again. So the cheapest w
 | An action's diff | About 10 to 200 tokens; a summed up page swap about 100 to 400 |
 | `ui_scene` | The whole screen: about 900 tokens for the demo with 20 tasks; about 3,900 for a busy page with a long table |
 | `ui_edges` | About 100 to 350 tokens for the demo |
+| `ui_hover_many` | About 40 tokens a hover, more for a flag; about 1,200 for 30 hovers |
 | `ui_screenshot` | About 1,300 tokens at 1280 by 780 pixels, whatever it shows; about 80 for a 300 by 200 `region` |
 
 The demo numbers are characters over 4, an estimate.
@@ -359,6 +383,7 @@ The demo numbers are characters over 4, an estimate.
 Tips:
 
 - Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Grade many hovers with one `ui_hover_many`, not a `ui_hover` each.
 - Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
 - Take a picture for color, icons, chart shapes, or a last proof, of the `region` you need. Never take one to read words the scene gives.
@@ -464,4 +489,4 @@ Connect to `addr` over TCP. Send one JSON line per request, with the token, an `
 → {"token": "c767…", "id": 6, "op": "command", "name": "seed", "args": {"n": 3}}
 ```
 
-The ops are `info`, `scene`, `find`, `edges`, `click`, `hover`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
+The ops are `info`, `scene`, `find`, `edges`, `click`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.

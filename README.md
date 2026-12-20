@@ -86,6 +86,7 @@ Then ask the agent: "Start my app with `cargo run`, add a row, and check the cou
 | `ui_edges` | List the left and right edges boxes share, and edges a few points off one |
 | `ui_screenshot` | Take a picture of the window or a part of it, for color, icons, and charts |
 | `ui_click`, `ui_hover` | Point at a ref. A hover names the tooltip it shows |
+| `ui_hover_many` | Hover many refs or points in one call, each with its tooltip |
 | `ui_type_text`, `ui_press_key` | Type words, or press a key |
 | `ui_scroll`, `ui_drag` | Scroll a list, or drag a slider |
 | `ui_resize`, `ui_wait_for` | Change the window size, or wait for words to show |
@@ -106,7 +107,7 @@ Each read ends with flags. A flag names a fault in the layout.
 | `UNLABELLED` | Something you can click has no name |
 | `MISSING_GLYPH` | A letter the font lacks, drawn as a box |
 | `MISALIGNED` | Text sits off the line its neighbors share |
-| `COVERED` | A widget hides under a window or other paint |
+| `COVERED` | A widget hides under a window or other paint, or a tooltip hides what it is shown for |
 | `PLACEHOLDER` | Text left over, like "Lorem" or "TODO:" |
 | `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps |
 
