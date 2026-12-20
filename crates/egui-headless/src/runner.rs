@@ -561,15 +561,16 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
-    /// Frames until two in a row show the same widgets with no repaint due soon and no
-    /// tooltip pending, or `max_ms`.
+    /// Frames until two in a row show the same widgets with no repaint due soon, no tooltip
+    /// pending, and the pointer still, or `max_ms`.
     fn settle(&mut self, max_ms: u64) -> bool {
         let end = Instant::now() + Duration::from_millis(max_ms);
         loop {
             let before = self.latest.widgets.clone();
             self.pace();
             self.step();
-            let waiting = self.repaint_soon() || self.tooltip_due().is_some();
+            let waiting =
+                self.repaint_soon() || self.tooltip_due().is_some() || self.pointer_settling();
             if !waiting && self.latest.widgets == before {
                 return true;
             }
@@ -598,6 +599,12 @@ impl<A: eframe::App> Runner<A> {
         let ended = self.last_step + Duration::from_secs_f32(self.frame_ms / 1000.0);
         let rested = ended + Duration::try_from_secs_f32((delay - since).max(0.0)).ok()?;
         self.due().filter(|at| *at <= rested + SOON)
+    }
+
+    /// Whether egui still reads the pointer as moving after a jump. It asks for no frame
+    /// while it does, and it starts a tooltip's rest only once the pointer reads still.
+    fn pointer_settling(&self) -> bool {
+        self.last_pointer.is_some() && self.ctx.input(|i| i.pointer.is_moving())
     }
 
     /// Sleeps until a pending tooltip's frame is due, or `end`, rather than a frame at a time.
