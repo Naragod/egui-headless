@@ -1074,6 +1074,8 @@ fn design_reads_on_the_demo_app() {
             && card.contains("below the pointer at "),
         "{card}"
     );
+    // The card covers the form, not the button it is shown for: no fault.
+    assert!(!card.contains("COVERED"), "{card}");
     let under = ok(mcp.call("ui_hover", json!({"ref": field})));
     assert!(
         under.contains("- ") && under.ends_with("\ntooltip: none"),

@@ -3600,3 +3600,73 @@ fn a_bar_under_a_cards_words_still_reads_as_a_shape() {
         "{text}"
     );
 }
+
+// ---- what an open tooltip covers ----
+
+/// A Help and a Save button, the pointer on Help, and a card on the tooltip order at `card`,
+/// as apps draw rich hovers.
+fn card_at(card: Pos2) -> Scene {
+    let mut frame = capture(SIZE, move |ui| {
+        page_bg(ui, Color32::WHITE);
+        let _ = ui.put(at(10.0, 10.0, 60.0, 20.0), Button::new("Help"));
+        let _ = ui.put(at(80.0, 10.0, 60.0, 20.0), Button::new("Save"));
+        egui::Area::new(egui::Id::unique("card"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(card)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_size(vec2(70.0, 30.0));
+                    ui.label("Opens a guide");
+                });
+            });
+    });
+    frame.hover = Some(pos2(40.0, 20.0));
+    build(&frame)
+}
+
+#[test]
+fn a_tooltip_over_the_page_beside_what_it_explains_is_no_fault() {
+    let s = card_at(pos2(75.0, 5.0));
+    assert!(
+        kinds(&s, "COVERED").is_empty(),
+        "{:?}",
+        kinds(&s, "COVERED")
+    );
+    let save = s.widgets.iter().find(|w| w.name == "Save").expect("Save");
+    assert!(save.covered, "a click on it would still land on the card");
+}
+
+#[test]
+fn a_tooltip_over_the_widget_it_explains_reads_covered() {
+    let s = card_at(pos2(5.0, 5.0));
+    let help = s.widgets.iter().find(|w| w.name == "Help").expect("Help");
+    let covered = kinds(&s, "COVERED");
+    assert_eq!(covered.len(), 1, "{covered:?}");
+    assert!(
+        covered[0]
+            .1
+            .starts_with("tooltip \"Opens a guide\" covers ")
+            && covered[0].1.ends_with(&format!(
+                "% of {} button \"Help\", what it is shown for",
+                help.r#ref
+            )),
+        "{}",
+        covered[0].1
+    );
+}
+
+#[test]
+fn a_card_over_the_bar_it_explains_reads_covered_and_over_another_does_not() {
+    let over = kinds(&bar_card_at(pos2(15.0, 105.0)), "COVERED");
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(
+        over[0].1.starts_with("tooltip \"Rent\" covers ")
+            && over[0]
+                .1
+                .ends_with("% of shape 40x80 y100 @20-60, what it is shown for"),
+        "{}",
+        over[0].1
+    );
+    let beside = kinds(&bar_card_at(pos2(195.0, 105.0)), "COVERED");
+    assert!(beside.is_empty(), "{beside:?}");
+}

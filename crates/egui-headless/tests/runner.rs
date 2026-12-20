@@ -578,6 +578,8 @@ fn a_hover_on_a_ref_under_a_tooltip_card_lands_on_its_centre() {
         opened.contains("\ntooltip: \"Card tip\" · ") && opened.contains("pt wide"),
         "{opened}"
     );
+    // The card lies over the button beside the one it is shown for: by design, no fault.
+    assert!(!opened.contains("COVERED"), "{opened}");
     let moved = c
         .ok(json!({ "op": "hover", "target": by_ref(&under) }))
         .text;

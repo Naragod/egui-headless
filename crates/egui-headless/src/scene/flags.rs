@@ -5,7 +5,9 @@ use super::grid::Grid;
 use super::model::viewport_of;
 use super::tooltip;
 use super::write::{place, words};
-use super::{Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Widget};
+use super::{
+    Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Tooltip, Widget,
+};
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect};
 
@@ -33,8 +35,9 @@ pub fn all(
     out.extend(unlabelled(s));
     out.extend(missing_glyph(s));
     out.extend(align::misaligned(s));
-    out.extend(covered(s, shares));
+    out.extend(covered(s, &page_shares(s)));
     out.extend(words_painted_over(s));
+    out.extend(tooltips_over_their_subject(s));
     out.extend(caught_flags(s, caught));
     out.extend(blocked_flags(s, shares, blocked));
     out.extend(placeholder(s));
@@ -419,7 +422,8 @@ fn missing_glyph(s: &Scene) -> Vec<Flag> {
 }
 
 /// A control a later fill, image, or window paints over by more than 15%. The paint list is
-/// in final paint order, so "later" is "on top".
+/// in final paint order, so "later" is "on top". `shares` leaves out tooltips, which
+/// [`tooltips_over_their_subject`] judges.
 fn covered(s: &Scene, shares: &[f32]) -> Vec<Flag> {
     s.widgets
         .iter()
@@ -545,7 +549,9 @@ fn blocked_flags(s: &Scene, shares: &[f32], blocked: &[Option<Blocked>]) -> Vec<
     let mut groups: Vec<(Blocked, Vec<&Widget>)> = Vec::new();
     let live = |w: &Widget| w.clickable && !w.is_disabled() && !w.unpainted && !w.is_window();
     for ((w, share), block) in s.widgets.iter().zip(shares).zip(blocked) {
-        let Some(b) = block.filter(|b| b.share > COVERED_READ && live(w)) else {
+        // A card on the tooltip order that takes the pointer is judged by what it covers.
+        let counts = |b: &Blocked| b.by.order != egui::Order::Tooltip;
+        let Some(b) = block.filter(|b| b.share > COVERED_READ && live(w) && counts(b)) else {
             continue;
         };
         if *share > COVERED_SHARE {
@@ -597,6 +603,26 @@ fn first_paint(s: &Scene) -> Vec<usize> {
 /// For each shown widget, the largest share of it one hiding fill painted after its own first
 /// paint covers. A window holds the paint over it.
 pub fn covered_shares(s: &Scene) -> Vec<f32> {
+    shares_under(s, |_| true)
+}
+
+/// [`covered_shares`] from paint off the tooltips. A tooltip an agent hovers for lies over the
+/// page by design: what it hides there is no fault, save what it is shown for.
+fn page_shares(s: &Scene) -> Vec<f32> {
+    shares_under(s, |f| tooltip_of(s, f).is_none())
+}
+
+/// The tooltip a fill is painted on: on its layer, or owned by a widget there when the
+/// paint's layer is unknown.
+fn tooltip_of<'a>(s: &'a Scene, f: &Fill) -> Option<&'a Tooltip> {
+    let layer = f
+        .layer
+        .or_else(|| f.owner.and_then(|o| s.widgets[o].layer))?;
+    s.tooltips.iter().find(|t| t.layer == layer)
+}
+
+/// [`covered_shares`], counting only the fills `counts` keeps.
+fn shares_under(s: &Scene, counts: impl Fn(&Fill) -> bool) -> Vec<f32> {
     let screen = Rect::from_min_size(Pos2::ZERO, s.size);
     let first = first_paint(s);
     let target = |w: &Widget| !w.hidden && w.shown.is_positive() && !w.is_window();
@@ -620,7 +646,7 @@ pub fn covered_shares(s: &Scene) -> Vec<f32> {
                     .contains_rect(s.widgets[o].rect)
         })
     };
-    for f in s.fills.iter().filter(|f| hides(s, f)) {
+    for f in s.fills.iter().filter(|f| hides(s, f) && counts(f)) {
         let top = f.shown();
         for i in grid.over(top) {
             if f.order <= first[i] || first[i] == usize::MAX || part_of(f, i) {
@@ -634,6 +660,43 @@ pub fn covered_shares(s: &Scene) -> Vec<f32> {
         }
     }
     worst
+}
+
+/// A tooltip that hides more than 15% of what it is shown for, like a card over the bar it
+/// explains: the reader loses the very thing they pointed at.
+fn tooltips_over_their_subject(s: &Scene) -> Vec<Flag> {
+    let mut out = Vec::new();
+    for t in &s.tooltips {
+        let fills: Vec<&Fill> = s
+            .fills
+            .iter()
+            .filter(|f| hides(s, f) && tooltip_of(s, f).is_some_and(|o| o.layer == t.layer))
+            .collect();
+        for i in tooltip::subject(s, t) {
+            let w = &s.widgets[i];
+            let share = fills
+                .iter()
+                .map(|f| f.shown().intersect(w.shown))
+                .filter(Rect::is_positive)
+                .map(|hit| hit.area() / w.shown.area())
+                .fold(0.0, f32::max);
+            if share <= COVERED_SHARE {
+                continue;
+            }
+            out.push(flag(
+                Severity::Warn,
+                Kind::Covered,
+                format!(
+                    "tooltip \"{}\" covers {:.0}% of {}, what it is shown for",
+                    words(t.lead.trim()),
+                    share * 100.0,
+                    tooltip::what(w)
+                ),
+                vec![w.r#ref.clone()],
+            ));
+        }
+    }
+    out
 }
 
 /// Paint that hides what lies under it. A scroll bar floats over its list by design; a round

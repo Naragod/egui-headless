@@ -1,6 +1,7 @@
 //! Tooltips: the layers egui shows on its tooltip order, what each one says, and where it sits
 //! from what it is shown for.
 
+use super::refs::TALL;
 use super::write::{place, shown_words, words};
 use super::{Scene, TextRun, Widget};
 use egui::{LayerId, Order, Pos2, Rect};
@@ -229,6 +230,45 @@ pub(super) fn facts(s: &Scene, t: &Tooltip) -> String {
 
 fn named(w: &Widget) -> String {
     format!("{} {} \"{}\"", w.r#ref, w.role, words(shown_words(w)))
+}
+
+/// A widget as a flag names it: by its ref when a row prints one, else by its words and place,
+/// like `shape 40x80 y100 @20-60`.
+pub(super) fn what(w: &Widget) -> String {
+    match (w.clickable, w.role.as_str()) {
+        (false, "shape") => format!(
+            "shape {:.0}x{:.0} {}",
+            w.rect.width(),
+            w.rect.height(),
+            place(w.rect)
+        ),
+        (false, "label" | "text") => {
+            format!("{} \"{}\" {}", w.role, words(shown_words(w)), place(w.rect))
+        }
+        _ => named(w),
+    }
+}
+
+/// The widgets a tooltip is shown for: its widget, or for a widget too tall to be one thing,
+/// like a chart, or a card shown at the pointer, the parts under the pointer: a control, a
+/// line of words, or a painted mark, like the bar a chart's card explains.
+pub(super) fn subject(s: &Scene, t: &Tooltip) -> Vec<usize> {
+    let tip_layer = |w: &Widget| s.tooltips.iter().any(|o| w.layer == Some(o.layer));
+    let part = |w: &Widget| {
+        let one_thing = w.is_shape() || w.rect.height() <= TALL;
+        !w.hidden && !w.is_window() && one_thing && !tip_layer(w)
+    };
+    if let Anchor::Widget(i) = t.anchor
+        && part(&s.widgets[i])
+    {
+        return vec![i];
+    }
+    let Some(p) = s.hover.filter(|_| t.anchor != Anchor::Unknown) else {
+        return Vec::new();
+    };
+    (0..s.widgets.len())
+        .filter(|i| part(&s.widgets[*i]) && s.widgets[*i].shown.contains(p))
+        .collect()
 }
 
 /// Which side of `anchor` the tooltip lies on and how far: `4 pt below`, or `over` when they
