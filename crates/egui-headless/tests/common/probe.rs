@@ -2,8 +2,8 @@
 //! raw input hook, an output hook counter, its own theme and style, a late repaint request,
 //! panics on demand, a button that holds the UI thread until a file appears, and buttons
 //! that open a link, copy, and send window commands, a button under a box that takes its
-//! clicks, two lists that take clicks, one with room to spare and one full of words, and a
-//! card on the tooltip order that opens over a button.
+//! clicks, two lists that take clicks, one with room to spare and one full of words, a
+//! card on the tooltip order that opens over a button, and slow frames on demand.
 
 use eframe::egui;
 use serde_json::json;
@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub const RELEASE_ENV: &str = "EGUI_HEADLESS_PROBE_RELEASE";
 /// The smallest window the app's viewport allows, `WIDTHxHEIGHT`, when set.
 pub const MIN_SIZE_ENV: &str = "EGUI_HEADLESS_PROBE_MIN_SIZE";
+/// Milliseconds each frame holds the UI thread, when set: a busy machine's slow frame.
+pub const FRAME_MS_ENV: &str = "EGUI_HEADLESS_PROBE_FRAME_MS";
 
 pub struct Probe {
     ctx: egui::Context,
@@ -27,6 +29,7 @@ pub struct Probe {
     /// When a background thread asked for a repaint, and when a frame first saw it.
     woke: Arc<Mutex<Option<Instant>>>,
     seen: Option<Instant>,
+    frame: Duration,
 }
 
 impl Probe {
@@ -44,6 +47,10 @@ impl Probe {
             bumps: 0,
             pressed: "nothing".into(),
             release: std::env::var_os(RELEASE_ENV).map(PathBuf::from),
+            frame: std::env::var(FRAME_MS_ENV)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .map_or(Duration::ZERO, Duration::from_millis),
             woke: Arc::default(),
             seen: None,
         }
@@ -162,6 +169,7 @@ impl eframe::App for Probe {
         if self.seen.is_none() && self.woke.lock().expect("woke").is_some() {
             self.seen = Some(Instant::now());
         }
+        std::thread::sleep(self.frame);
         egui::CentralPanel::default().show(ui, |ui| {
             if ui.button("Fade").clicked() {
                 self.fade = !self.fade;

@@ -584,7 +584,8 @@ impl<A: eframe::App> Runner<A> {
     /// pointer will have rested for the tooltip delay, after a move, a click, or a scroll beside
     /// a widget with a tooltip (egui 0.38, `Tooltip::should_show_tooltip`). A repaint due later,
     /// like a clock's, is not one. The rest counts from egui's own last move: egui reads the
-    /// pointer as moving for a few frames past a jump while its recent places differ.
+    /// pointer as moving for a few frames past a jump while its recent places differ. egui
+    /// times its request from the frame's end, so a slow frame moves it later by as much.
     fn tooltip_due(&self) -> Option<Instant> {
         self.last_pointer?;
         let delay = self.ctx.global_style().interaction.tooltip_delay;
@@ -594,7 +595,8 @@ impl<A: eframe::App> Runner<A> {
                 .min(i.pointer.time_since_last_click())
                 .min(i.time_since_last_scroll())
         });
-        let rested = self.last_step + Duration::try_from_secs_f32((delay - since).max(0.0)).ok()?;
+        let ended = self.last_step + Duration::from_secs_f32(self.frame_ms / 1000.0);
+        let rested = ended + Duration::try_from_secs_f32((delay - since).max(0.0)).ok()?;
         self.due().filter(|at| *at <= rested + SOON)
     }
 

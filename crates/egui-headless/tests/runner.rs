@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::probe::{MIN_SIZE_ENV, RELEASE_ENV};
+use common::probe::{FRAME_MS_ENV, MIN_SIZE_ENV, RELEASE_ENV};
 use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table};
 use egui_headless::protocol::{ErrorKind, Reply};
 use serde_json::{Value, json};
@@ -596,6 +596,17 @@ fn a_hover_after_a_click_still_waits_out_the_tooltip_delay() {
     c.ok(json!({ "op": "click", "target": by_ref(&press), "observe": "none" }));
     let tip = c
         .ok(json!({ "op": "hover", "target": by_ref(&hover) }))
+        .text;
+    assert!(tip.contains("\ntooltip: \"Probe tip\""), "{tip}");
+}
+
+#[test]
+fn a_hover_waits_out_the_tooltip_when_frames_run_slow() {
+    let app = App::start_with("probe", &[(FRAME_MS_ENV, "120")]);
+    let mut c = app.client();
+    let hover = c.ref_of("button", "Hover me");
+    let tip = c
+        .ok(json!({ "op": "hover", "target": by_ref(&hover), "max_ms": 5000 }))
         .text;
     assert!(tip.contains("\ntooltip: \"Probe tip\""), "{tip}");
 }
