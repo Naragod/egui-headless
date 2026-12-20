@@ -3506,3 +3506,22 @@ fn painted_labels_on_one_chart_that_touch_read_overlap() {
         kinds(&apart, "OVERLAP")
     );
 }
+
+#[test]
+fn a_painted_label_under_a_later_bar_reads_covered() {
+    let s = chart_with_bar_last(&[("Groceries", 125.0, 60.0), ("Rent", 220.0, 130.0)], true);
+    let covered = kinds(&s, "COVERED");
+    assert_eq!(covered.len(), 1, "{covered:?}");
+    assert!(
+        covered[0].1.starts_with("text \"Groceries\" y")
+            && covered[0].1.contains("% hidden under later paint"),
+        "{}",
+        covered[0].1
+    );
+    let clear = chart_with_bar_last(&[("Groceries", 10.0, 10.0), ("Rent", 220.0, 130.0)], true);
+    assert!(
+        kinds(&clear, "COVERED").is_empty(),
+        "{:?}",
+        kinds(&clear, "COVERED")
+    );
+}

@@ -34,6 +34,7 @@ pub fn all(
     out.extend(missing_glyph(s));
     out.extend(align::misaligned(s));
     out.extend(covered(s, shares));
+    out.extend(words_painted_over(s));
     out.extend(caught_flags(s, caught));
     out.extend(blocked_flags(s, shares, blocked));
     out.extend(placeholder(s));
@@ -438,6 +439,44 @@ fn covered(s: &Scene, shares: &[f32]) -> Vec<Flag> {
             )
         })
         .collect()
+}
+
+/// Painted words a later fill on their own layer hides by more than 15%, like a chart's label
+/// drawn before the bar over it. A window or a tooltip over them is another layer, and
+/// expected.
+fn words_painted_over(s: &Scene) -> Vec<Flag> {
+    let screen = Rect::from_min_size(Pos2::ZERO, s.size);
+    let grid = Grid::new(screen, s.fills.iter().map(Fill::shown));
+    let mut out = Vec::new();
+    for t in visible_texts(s) {
+        let Some(item) = item_of(s, t).filter(|w| w.role == "text") else {
+            continue;
+        };
+        let shown = t.shown();
+        let share = grid
+            .over(shown)
+            .map(|i| &s.fills[i])
+            .filter(|f| f.order > t.order && f.layer == t.layer && hides(s, f))
+            .map(|f| f.shown().intersect(shown))
+            .filter(Rect::is_positive)
+            .map(|hit| hit.area() / shown.area())
+            .fold(0.0, f32::max);
+        if share <= COVERED_SHARE {
+            continue;
+        }
+        out.push(flag(
+            Severity::Warn,
+            Kind::Covered,
+            format!(
+                "text \"{}\" {} {:.0}% hidden under later paint",
+                words(&t.text),
+                place(item.rect),
+                share * 100.0
+            ),
+            vec![item.r#ref.clone()],
+        ));
+    }
+    out
 }
 
 /// For each shown control, the box that draws nothing yet lies over it and takes its clicks,
