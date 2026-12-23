@@ -2460,6 +2460,7 @@ fn header_carries_what_the_runner_knows() {
         frame_ms: 3.25,
         seen_since_last: vec!["Added: Pay rent".into()],
         zoom: None,
+        surface: None,
     };
     let head = rows(&s).lines().next().unwrap_or_default().to_owned();
     assert_eq!(

@@ -44,9 +44,8 @@ fn capitalized(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `command` is Cmd on macOS and Ctrl elsewhere, as egui reads it.
-pub(crate) fn modifiers(m: &Modifiers) -> egui::Modifiers {
-    let mac = cfg!(target_os = "macos");
+/// `command` is Cmd on a Mac and Ctrl elsewhere, as egui reads it.
+pub(crate) fn modifiers(m: &Modifiers, mac: bool) -> egui::Modifiers {
     egui::Modifiers {
         alt: m.alt,
         ctrl: m.ctrl || (m.command && !mac),
@@ -165,14 +164,12 @@ pub(crate) fn hover(at: Pos2) -> Vec<FrameInput> {
 /// A click to focus the target, then on the next frame the caret to the end and the text.
 /// A click soon after another selects a word, and a click lands the caret mid text; moving
 /// to the end first means the text always goes after what the field holds.
-pub(crate) fn type_text(at: Pos2, text: String) -> Vec<FrameInput> {
-    let end = tap(
-        Key::ArrowDown,
-        modifiers(&Modifiers {
-            command: true,
-            ..Modifiers::default()
-        }),
-    );
+pub(crate) fn type_text(at: Pos2, text: String, mac: bool) -> Vec<FrameInput> {
+    let command = Modifiers {
+        command: true,
+        ..Modifiers::default()
+    };
+    let end = tap(Key::ArrowDown, modifiers(&command, mac));
     vec![
         FrameInput::events(click(
             at,
@@ -297,13 +294,15 @@ mod tests {
 
     #[test]
     fn command_means_the_platform_key() {
-        let m = modifiers(&Modifiers {
+        let command = Modifiers {
             command: true,
             ..Modifiers::default()
-        });
-        assert!(m.command);
-        assert_eq!(m.mac_cmd, cfg!(target_os = "macos"));
-        assert_eq!(m.ctrl, !cfg!(target_os = "macos"));
+        };
+        for mac in [true, false] {
+            let m = modifiers(&command, mac);
+            assert!(m.command);
+            assert_eq!((m.mac_cmd, m.ctrl), (mac, !mac));
+        }
     }
 
     #[test]
@@ -404,7 +403,7 @@ mod tests {
 
     #[test]
     fn typing_clicks_first_then_types() {
-        let frames = type_text(egui::pos2(1.0, 2.0), "hi".into());
+        let frames = type_text(egui::pos2(1.0, 2.0), "hi".into(), false);
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].events.len(), 3);
         assert_eq!(frames[1].events.last(), Some(&Event::Text("hi".into())));

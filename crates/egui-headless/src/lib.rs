@@ -20,6 +20,8 @@ mod runner;
 pub mod scene;
 #[cfg(feature = "runner")]
 mod server;
+#[cfg(feature = "runner")]
+mod surface;
 
 #[cfg(feature = "runner")]
 pub use app::{HeadlessApp, app};
