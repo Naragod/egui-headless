@@ -9,6 +9,7 @@
 pub mod demo;
 pub mod edge;
 pub mod probe;
+pub mod touch_page;
 
 use egui_headless::protocol::{ErrorKind, READY_ENV, Ready, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};

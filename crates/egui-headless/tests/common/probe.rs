@@ -4,13 +4,16 @@
 //! that open a link, copy, and send window commands, a button under a box that takes its
 //! clicks, two lists that take clicks, one with room to spare and one full of words, a
 //! card on the tooltip order that opens over a button, slow frames on demand, and a chart
-//! drawn with the painter on one named box.
+//! drawn with the painter on one named box. Its touch page, a command away, holds what a finger
+//! acts on; see [`TouchPage`].
 
 use eframe::egui;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use super::touch_page::TouchPage;
 
 /// The file whose arrival ends the hold that the Hold button starts.
 pub const RELEASE_ENV: &str = "EGUI_HEADLESS_PROBE_RELEASE";
@@ -33,6 +36,8 @@ pub struct Probe {
     woke: Arc<Mutex<Option<Instant>>>,
     seen: Option<Instant>,
     frame: Duration,
+    /// The touch page, once the app shows it in place of the first.
+    touch: Option<TouchPage>,
 }
 
 impl Probe {
@@ -57,6 +62,7 @@ impl Probe {
                 .map_or(Duration::ZERO, Duration::from_millis),
             woke: Arc::default(),
             seen: None,
+            touch: None,
         }
     }
 
@@ -220,6 +226,10 @@ impl eframe::App for Probe {
             self.seen = Some(Instant::now());
         }
         std::thread::sleep(self.frame);
+        if let Some(page) = &mut self.touch {
+            page.show(ui);
+            return;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if ui.button("Fade").clicked() {
                 self.fade = !self.fade;
@@ -319,6 +329,19 @@ pub fn main() -> eframe::Result {
             "wake_delay",
             "Milliseconds from that request to the frame that saw it",
             |p: &mut Probe, _| Ok(json!({ "ms": p.wake_delay_ms() })),
+        )
+        .command("touch_page", "Show the touch page", |p: &mut Probe, _| {
+            p.touch = Some(TouchPage::default());
+            p.ctx.request_repaint();
+            Ok(json!({}))
+        })
+        .command(
+            "touch_facts",
+            "What the touch page counted so far",
+            |p: &mut Probe, _| {
+                let ctx = p.ctx.clone();
+                Ok(p.touch.as_ref().map_or(json!(null), |t| t.facts(&ctx)))
+            },
         )
         .command("bump", "Add one to the bumps count", |p: &mut Probe, _| {
             p.bumps += 1;
