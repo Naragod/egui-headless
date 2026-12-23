@@ -1,14 +1,17 @@
 //! The frame loop. Each frame runs in eframe's order: agent input into `RawInput`, the app's
 //! `raw_input_hook`, `logic` then `ui`, `output_hook`, then textures. Time is the real clock.
-//! Theme, style, and OS stay the app's and the host's.
+//! Theme and style stay the app's; the OS is the host's, or the one the run's surface has.
 
 use crate::app::Command;
 use crate::input::{self, FrameInput};
 use crate::journal::{self, Journal, lock};
 use crate::options::{Options, check_size};
-use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Target};
+use crate::protocol::{
+    DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Surface, Target,
+};
 use crate::scene::{self, Filter, Header, Scene, Widget};
 use crate::server::{Msg, Shared};
+use crate::surface;
 use base64::Engine as _;
 use egui::{LayerId, Order, Pos2, Rect};
 use egui_kittest::TestRenderer as _;
@@ -79,6 +82,8 @@ pub(crate) struct Runner<A> {
     cursor: egui::CursorIcon,
     frame_ms: f32,
     system_theme: Option<egui::Theme>,
+    /// What the run tests, when it named one.
+    surface: Option<Surface>,
 }
 
 /// A widget a frame showed: its ref and words.
@@ -105,6 +110,9 @@ impl<A: eframe::App> Runner<A> {
         shared: Arc<Shared>,
     ) -> Result<Self, String> {
         let ctx = egui::Context::default();
+        if let Some(surface) = options.surface {
+            ctx.set_os(surface::os(surface));
+        }
         ctx.enable_accesskit();
         scene::track_layers(&ctx);
         let deadline: Deadline = Arc::new(Mutex::new(Some(Instant::now())));
@@ -146,6 +154,7 @@ impl<A: eframe::App> Runner<A> {
             cursor: egui::CursorIcon::Default,
             frame_ms: 0.0,
             system_theme: options.system_theme,
+            surface: options.surface,
         })
     }
 
@@ -233,7 +242,7 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let at = self.locate_click(id, &target)?;
-                let m = input::modifiers(&modifiers);
+                let m = input::modifiers(&modifiers, self.mac());
                 let frames = input::held(input::click(at, input::button(button), m), m);
                 Ok(self.act(id, frames, observe, max_ms))
             }
@@ -258,7 +267,7 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let at = self.locate(id, &target)?;
                 let field = self.field_named(&target);
-                let reply = self.act(id, input::type_text(at, text), observe, max_ms);
+                let reply = self.act(id, input::type_text(at, text, self.mac()), observe, max_ms);
                 match field.filter(|(_, w)| !self.has_focus(w)) {
                     None => Ok(reply),
                     Some((r, w)) => {
@@ -274,7 +283,7 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let key = input::key(&key).map_err(|e| bad_request(id, e))?;
-                let m = input::modifiers(&modifiers);
+                let m = input::modifiers(&modifiers, self.mac());
                 let frames = input::held(input::key_events(key, m, &self.clipboard), m);
                 Ok(self.act_saying_focus(id, frames, observe, max_ms, true))
             }
@@ -338,6 +347,11 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => self.command(id, &name, args, observe, max_ms),
         }
+    }
+
+    /// Whether the run's shortcut key is Cmd.
+    fn mac(&self) -> bool {
+        self.ctx.os().is_mac()
     }
 
     fn set_clipboard(&mut self, id: u64, text: String) -> Reply {
@@ -486,6 +500,10 @@ impl<A: eframe::App> Runner<A> {
     /// turns them to pixels at the app's zoom times the host's scale. A window outside new
     /// limits takes them at once, and the next frame lays out at its new size.
     fn follow_size_limits(&mut self, viewports: &BTreeMap<egui::ViewportId, egui::ViewportOutput>) {
+        // An app on a phone fills the screen, whatever window it asks for.
+        if surface::screen(self.surface).is_some() {
+            return;
+        }
         let Some(root) = viewports.get(&egui::ViewportId::ROOT) else {
             return;
         };
@@ -683,6 +701,7 @@ impl<A: eframe::App> Runner<A> {
             frame_ms: self.frame_ms,
             seen_since_last: self.gone_since_read(s),
             zoom: Some(self.ctx.zoom_factor()).filter(|z| *z != 1.0),
+            surface: self.surface.map(Surface::name),
         }
     }
 

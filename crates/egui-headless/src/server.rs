@@ -3,7 +3,7 @@
 
 use crate::journal::{self, Journal};
 use crate::protocol::{
-    Envelope, ErrorKind, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply, Request,
+    Envelope, ErrorKind, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply, Request, Surface,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -71,11 +71,16 @@ impl Ticket {
 pub(crate) struct Catalog {
     pub app: String,
     pub commands: Vec<(String, String)>,
+    pub surface: Option<Surface>,
 }
 
 impl Catalog {
     pub fn info(&self, id: u64) -> Reply {
-        let mut text = format!("{} · protocol {PROTOCOL_VERSION}\n", self.app);
+        let surface = self
+            .surface
+            .map(|s| format!(" · {}", s.name()))
+            .unwrap_or_default();
+        let mut text = format!("{} · protocol {PROTOCOL_VERSION}{surface}\n", self.app);
         for (name, help) in &self.commands {
             let _ = writeln!(text, "command {name}: {help}");
         }
@@ -84,7 +89,12 @@ impl Catalog {
             .iter()
             .map(|(name, help)| json!({ "name": name, "help": help }))
             .collect();
-        let data = json!({ "app": self.app, "protocol": PROTOCOL_VERSION, "commands": commands });
+        let data = json!({
+            "app": self.app,
+            "protocol": PROTOCOL_VERSION,
+            "commands": commands,
+            "surface": self.surface,
+        });
         Reply {
             data: Some(data),
             ..Reply::ok(id, text)
@@ -465,6 +475,7 @@ mod tests {
         Shared::new(Catalog {
             app: "demo".into(),
             commands: vec![("seed".into(), "Add tasks".into())],
+            surface: None,
         })
     }
 

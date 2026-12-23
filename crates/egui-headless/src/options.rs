@@ -1,6 +1,7 @@
 //! Start-up settings: defaults, then what the app's code sets, then the environment.
 
-use crate::protocol::SIZE_ENV;
+use crate::protocol::{SIZE_ENV, SURFACE_ENV, Surface};
+use crate::surface;
 use std::net::SocketAddr;
 
 /// Points to pixels, like `2` for a Retina screen.
@@ -31,6 +32,9 @@ pub struct Options {
     /// The host's light or dark mode, for an app that follows the system theme. `None` tells
     /// the app nothing, and egui then picks dark.
     pub system_theme: Option<egui::Theme>,
+    /// What the run tests. A phone or tablet sets its own size and scale over the ones here,
+    /// and the app's smallest and largest window no longer count. `None` is this machine.
+    pub surface: Option<Surface>,
 }
 
 impl Default for Options {
@@ -43,6 +47,7 @@ impl Default for Options {
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             token: None,
             system_theme: None,
+            surface: None,
         }
     }
 }
@@ -50,6 +55,10 @@ impl Default for Options {
 impl Options {
     /// These options with every `EGUI_HEADLESS_*` setting that `var` finds laid over them.
     pub(crate) fn with_env(mut self, var: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        if let Some(v) = var(SURFACE_ENV) {
+            self.surface = Some(v.parse().map_err(|e| format!("{SURFACE_ENV}={v}: {e}"))?);
+        }
+        self = self.on_its_screen();
         if let Some(v) = var(SIZE_ENV) {
             self.size = parse_size(&v).map_err(|e| format!("{SIZE_ENV}={v}: {e}"))?;
         }
@@ -70,6 +79,20 @@ impl Options {
         }
         self.check()?;
         Ok(self)
+    }
+
+    /// These options on the surface's own screen, when it has one.
+    fn on_its_screen(self) -> Self {
+        match surface::screen(self.surface) {
+            None => self,
+            Some(screen) => Self {
+                size: screen.size,
+                pixels_per_point: screen.pixels_per_point,
+                min_size: None,
+                max_size: None,
+                ..self
+            },
+        }
     }
 
     /// The same checks the environment's values get, for what the app's code set.
@@ -176,6 +199,77 @@ mod tests {
         assert_eq!(got.pixels_per_point, 2.0);
         assert_eq!(got.addr.to_string(), "127.0.0.1:7878");
         assert_eq!(got.token.as_deref(), Some("abc"));
+    }
+
+    /// An app with a desktop window: its size, scale, and limits.
+    fn desktop() -> Options {
+        Options {
+            size: egui::vec2(1400.0, 900.0),
+            pixels_per_point: 2.0,
+            min_size: Some(egui::vec2(900.0, 600.0)),
+            max_size: Some(egui::vec2(2000.0, 1500.0)),
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn a_phone_or_tablet_sets_its_screen_over_the_apps_own() {
+        for (name, pixels) in [("phone", [1080.0, 2340.0]), ("tablet", [1600.0, 2560.0])] {
+            let got = desktop()
+                .with_env(env(&[(SURFACE_ENV, name)]))
+                .expect("valid");
+            let px = got.size * got.pixels_per_point;
+            assert_eq!([px.x.round(), px.y.round()], pixels, "{name}");
+            assert_eq!((got.min_size, got.max_size), (None, None), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_surface_set_in_code_counts_too() {
+        let code = Options {
+            surface: Some(Surface::Phone),
+            ..desktop()
+        };
+        let got = code.with_env(env(&[])).expect("valid");
+        assert_eq!(got.size, egui::vec2(360.0, 780.0));
+    }
+
+    #[test]
+    fn size_and_scale_settings_win_over_the_surface() {
+        let got = desktop()
+            .with_env(env(&[
+                (SURFACE_ENV, "phone"),
+                (SIZE_ENV, "412x915"),
+                (PIXELS_PER_POINT_ENV, "2.5"),
+            ]))
+            .expect("valid");
+        assert_eq!(got.size, egui::vec2(412.0, 915.0));
+        assert_eq!(got.pixels_per_point, 2.5);
+    }
+
+    #[test]
+    fn a_mac_or_windows_surface_keeps_the_apps_window() {
+        for (name, surface) in [("mac", Surface::Mac), ("windows", Surface::Windows)] {
+            let got = desktop()
+                .with_env(env(&[(SURFACE_ENV, name)]))
+                .expect("valid");
+            let want = Options {
+                surface: Some(surface),
+                ..desktop()
+            };
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn an_unknown_surface_lists_the_names() {
+        let err = Options::default()
+            .with_env(env(&[(SURFACE_ENV, "watch")]))
+            .expect_err("unknown");
+        assert_eq!(
+            err,
+            "EGUI_HEADLESS_SURFACE=watch: expected mac, windows, phone, or tablet"
+        );
     }
 
     #[test]

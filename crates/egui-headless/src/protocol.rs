@@ -12,6 +12,8 @@ pub const HEADLESS_ENV: &str = "EGUI_HEADLESS";
 pub const READY_ENV: &str = "EGUI_HEADLESS_READY";
 /// Window size in points, `WIDTHxHEIGHT`.
 pub const SIZE_ENV: &str = "EGUI_HEADLESS_SIZE";
+/// The system and screen a run tests, by a [`Surface`]'s name.
+pub const SURFACE_ENV: &str = "EGUI_HEADLESS_SURFACE";
 /// The wire version in [`Ready::egui_headless`]; a mismatch refuses to attach.
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -23,6 +25,42 @@ pub struct Ready {
     pub token: String,
     pub pid: u32,
     pub app: String,
+}
+
+/// What a run tests: its system, its screen, and what points at it. A phone or tablet has a
+/// finger, a Mac a mouse, and Windows both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    Mac,
+    Windows,
+    Phone,
+    Tablet,
+}
+
+impl Surface {
+    const ALL: [Self; 4] = [Self::Mac, Self::Windows, Self::Phone, Self::Tablet];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+            Self::Windows => "windows",
+            Self::Phone => "phone",
+            Self::Tablet => "tablet",
+        }
+    }
+}
+
+impl std::str::FromStr for Surface {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let name = text.trim().to_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|s| s.name() == name)
+            .ok_or_else(|| "expected mac, windows, phone, or tablet".to_owned())
+    }
 }
 
 /// One request line.
@@ -147,7 +185,8 @@ fn default_max_ms() -> u64 {
 /// Every request the app answers.
 ///
 /// `Reply::text` is what an agent reads. `Reply::data` carries the structured part:
-/// - `Info`: `{"app": "todo", "protocol": 1, "commands": [{"name": "seed", "help": "..."}]}`
+/// - `Info`: `{"app": "todo", "protocol": 1, "commands": [{"name": "seed", "help": "..."}],
+///   "surface": "phone"}`, the surface null when the run named none
 /// - `Command`: `{"result": <what the command returned>}`
 /// - `Screenshot` with no `path`: `{"png_base64": "..."}`; with a path: `{"path": "..."}`; both
 ///   add `"settled"` and `"after_scene"`, the number of the last scene read before the picture
@@ -470,6 +509,16 @@ mod tests {
         let command = parse(&format!(r#""op":"command","name":"pay","args":{sent}"#));
         let as_sent: serde_json::Value = serde_json::from_str(sent).expect("args");
         assert!(matches!(command, Request::Command { args, .. } if args == as_sent));
+    }
+
+    #[test]
+    fn a_surface_reads_by_the_name_it_has_on_the_wire() {
+        for s in Surface::ALL {
+            assert_eq!(s.name().parse(), Ok(s));
+            assert_eq!(serde_json::json!(s), s.name());
+        }
+        let err = "watch".parse::<Surface>().expect_err("unknown");
+        assert!(err.contains("mac, windows, phone, or tablet"), "{err}");
     }
 
     #[test]

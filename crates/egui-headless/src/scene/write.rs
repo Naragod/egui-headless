@@ -360,8 +360,9 @@ pub(super) fn header(s: &Scene, seen: bool) -> String {
         .zoom
         .map(|z| format!(" (zoom {})", number(z)))
         .unwrap_or_default();
-    let mut parts = vec![
-        format!("scene {}", h.number),
+    let mut parts = vec![format!("scene {}", h.number)];
+    parts.extend(h.surface.map(str::to_owned));
+    parts.extend([
         format!(
             "{}{} @{}x{zoom}",
             size_text(s.size, "pt"),
@@ -369,7 +370,7 @@ pub(super) fn header(s: &Scene, seen: bool) -> String {
             number(s.pixels_per_point)
         ),
         motion(s),
-    ];
+    ]);
     if focused(s).is_some() {
         parts.push(focus_line(s));
     }

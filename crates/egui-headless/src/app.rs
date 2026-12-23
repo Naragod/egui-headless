@@ -2,7 +2,7 @@
 
 use crate::journal;
 use crate::options::{self, Options};
-use crate::protocol::{PROTOCOL_VERSION, READY_ENV, Ready};
+use crate::protocol::{PROTOCOL_VERSION, READY_ENV, Ready, Surface};
 use crate::runner::Runner;
 use crate::server::{self, Catalog, Msg, Shared};
 use serde_json::Value;
@@ -107,7 +107,11 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
             let _ = std::fs::remove_file(path);
         }
         let (listener, addr, token) = listen(&options).map_err(startup)?;
-        let shared = Arc::new(Shared::new(catalog(&self.name, &self.commands)));
+        let shared = Arc::new(Shared::new(catalog(
+            &self.name,
+            &self.commands,
+            options.surface,
+        )));
         journal::record_panics(Arc::clone(&shared.journal), std::thread::current().id());
         let (tx, rx) = mpsc::channel();
         let runner = Runner::new(
@@ -134,9 +138,10 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
     }
 }
 
-/// The app's name and commands, for the server to list.
-fn catalog<A>(name: &str, commands: &[Command<A>]) -> Catalog {
+/// The app's name, commands, and surface, for the server to list.
+fn catalog<A>(name: &str, commands: &[Command<A>], surface: Option<Surface>) -> Catalog {
     Catalog {
+        surface,
         app: name.to_owned(),
         commands: commands
             .iter()

@@ -209,6 +209,8 @@ pub struct Header {
     pub seen_since_last: Vec<String>,
     /// The app's zoom factor, when it is not 1: egui points are the window's over it.
     pub zoom: Option<f32>,
+    /// What the run tests, like `phone`, when it named one.
+    pub surface: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default)]
