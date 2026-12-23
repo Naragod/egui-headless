@@ -122,8 +122,22 @@ pub(crate) fn key_events(key: Key, modifiers: egui::Modifiers, clipboard: &str) 
     }
 }
 
-/// Points along a straight drag, `steps` of them after the start, ending on `to`.
-fn drag_path(from: Pos2, to: Pos2, steps: usize) -> Vec<Pos2> {
+/// The points of a straight move from `from` to `to`, `steps` in all, cut at each of `stops`,
+/// fractions of the way in rising order: those to the first stop, to each next one, then to `to`.
+pub(crate) fn path_legs(from: Pos2, to: Pos2, stops: &[f32], steps: usize) -> Vec<Vec<Pos2>> {
+    let starts = [0.0].iter().chain(stops);
+    let ends = stops.iter().chain(&[1.0]);
+    starts
+        .zip(ends)
+        .map(|(was, end)| {
+            let steps = (steps as f32 * (end - was)).ceil().max(1.0) as usize;
+            path(from.lerp(to, *was), from.lerp(to, *end), steps)
+        })
+        .collect()
+}
+
+/// Points along a straight line, `steps` of them after the start, ending on `to`.
+fn path(from: Pos2, to: Pos2, steps: usize) -> Vec<Pos2> {
     (1..=steps)
         .map(|i| from.lerp(to, i as f32 / steps as f32))
         .collect()
@@ -192,24 +206,17 @@ pub(crate) fn scroll(at: Pos2, delta: egui::Vec2) -> Vec<FrameInput> {
 pub(crate) fn drag_legs(from: Pos2, to: Pos2, stops: &[f32]) -> Vec<Vec<FrameInput>> {
     let primary = egui::PointerButton::Primary;
     let none = egui::Modifiers::NONE;
-    let ends: Vec<f32> = stops.iter().copied().chain([1.0]).collect();
-    let mut legs = Vec::with_capacity(ends.len());
-    let mut was = 0.0;
-    for end in ends {
-        let steps = (DRAG_STEPS as f32 * (end - was)).ceil().max(1.0) as usize;
-        let moves = drag_path(from.lerp(to, was), from.lerp(to, end), steps)
-            .into_iter()
-            .map(|at| FrameInput::events(vec![Event::PointerMoved(at)]));
-        let mut leg: Vec<FrameInput> = Vec::new();
-        if legs.is_empty() {
-            leg.push(FrameInput::events(vec![
-                Event::PointerMoved(from),
-                pointer(from, primary, true, none),
-            ]));
-        }
-        leg.extend(moves);
-        legs.push(leg);
-        was = end;
+    let moved = |at: Pos2| FrameInput::events(vec![Event::PointerMoved(at)]);
+    let mut legs: Vec<Vec<FrameInput>> = path_legs(from, to, stops, DRAG_STEPS)
+        .into_iter()
+        .map(|leg| leg.into_iter().map(moved).collect())
+        .collect();
+    if let Some(first) = legs.first_mut() {
+        let press = vec![
+            Event::PointerMoved(from),
+            pointer(from, primary, true, none),
+        ];
+        first.insert(0, FrameInput::events(press));
     }
     if let Some(last) = legs.last_mut() {
         last.push(FrameInput::events(vec![pointer(to, primary, false, none)]));
@@ -308,8 +315,8 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_path_ends_on_its_target() {
-        let p = drag_path(egui::pos2(0.0, 0.0), egui::pos2(100.0, 50.0), 4);
+    fn a_path_ends_on_its_target() {
+        let p = path(egui::pos2(0.0, 0.0), egui::pos2(100.0, 50.0), 4);
         assert_eq!(p.len(), 4);
         assert_eq!(p[0], egui::pos2(25.0, 12.5));
         assert_eq!(p[3], egui::pos2(100.0, 50.0));

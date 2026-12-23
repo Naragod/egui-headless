@@ -341,6 +341,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::PressKey { max_ms, .. }
         | Request::Scroll { max_ms, .. }
         | Request::Drag { max_ms, .. }
+        | Request::Swipe { max_ms, .. }
         | Request::DropFiles { max_ms, .. }
         | Request::WaitFor { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
@@ -358,6 +359,16 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
     }
     if let Request::Drag { frames_at, .. } = request {
         check_stops(frames_at)?;
+    }
+    if let Request::Swipe {
+        to,
+        delta,
+        rest,
+        frames_at,
+        ..
+    } = request
+    {
+        check_swipe(to.is_some(), *delta, *rest, frames_at)?;
     }
     if let Request::HoverMany { targets, .. } = request {
         check_hovers(targets.len())?;
@@ -377,6 +388,22 @@ fn check_hovers(count: usize) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// A swipe ends in one place, moves, and stops on the way only when it rests at the end.
+fn check_swipe(to: bool, delta: Option<[f32; 2]>, rest: bool, stops: &[f32]) -> Result<(), String> {
+    if to == delta.is_some() {
+        return Err("a swipe takes to, or dx and dy, not both".into());
+    }
+    if let Some(by) = delta.filter(|by| !by.iter().all(|d| d.is_finite()) || *by == [0.0, 0.0]) {
+        return Err(format!(
+            "a swipe must move by finite dx and dy, not both 0; got {by:?}"
+        ));
+    }
+    if !stops.is_empty() && !rest {
+        return Err("frames_at rests the finger at each stop, so it takes rest: true".into());
+    }
+    check_stops(stops)
 }
 
 /// The most stops one drag may make.
@@ -643,6 +670,38 @@ mod tests {
             trusted = true
         });
         assert!(trusted);
+    }
+
+    #[test]
+    fn a_swipe_or_hold_no_finger_can_make_is_refused_without_the_ui() {
+        let (tx, _rx) = mpsc::channel();
+        let s = shared();
+        for (rest, word) in [
+            (r#""op":"swipe""#, "to, or dx and dy"),
+            (r#""op":"swipe","to":{"ref":"w"},"delta":[1,1]"#, "not both"),
+            (r#""op":"swipe","delta":[0,0]"#, "not both 0"),
+            (r#""op":"swipe","delta":[1e39,0]"#, "finite"),
+            (
+                r#""op":"swipe","delta":[0,9],"frames_at":[0.5]"#,
+                "rest: true",
+            ),
+            (
+                r#""op":"swipe","delta":[0,9],"rest":true,"frames_at":[1.5]"#,
+                "between 0 and 1",
+            ),
+            (r#""op":"swipe","delta":[0,9],"max_ms":60001"#, "max_ms"),
+            (r#""op":"hold","ms":0"#, "ms takes 1 to 10000"),
+            (r#""op":"hold","ms":10001"#, "ms takes 1 to 10000"),
+            (r#""op":"hold","max_ms":60001"#, "max_ms"),
+            (r#""op":"tap","max_ms":60001"#, "max_ms"),
+        ] {
+            let line = format!(
+                r#"{{"token":"t","id":1,"from":{{"ref":"w"}},"target":{{"ref":"w"}},{rest}}}"#
+            );
+            let r = answer(&line, "t", &tx, &s);
+            assert_eq!(r.error, Some(ErrorKind::BadRequest), "{rest}");
+            assert!(r.text.contains(word), "{rest}: {}", r.text);
+        }
     }
 
     #[test]
