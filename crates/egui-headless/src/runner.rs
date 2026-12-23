@@ -3,6 +3,7 @@
 //! Theme and style stay the app's; the OS is the host's, or the one the run's surface has.
 
 use crate::app::Command;
+use crate::finger;
 use crate::input::{self, FrameInput};
 use crate::journal::{self, Journal, lock};
 use crate::options::{Options, check_size};
@@ -11,7 +12,7 @@ use crate::protocol::{
 };
 use crate::scene::{self, Filter, Header, Scene, Widget};
 use crate::server::{Msg, Shared};
-use crate::surface;
+use crate::surface::{self, Pointer};
 use base64::Engine as _;
 use egui::{LayerId, Order, Pos2, Rect};
 use egui_kittest::TestRenderer as _;
@@ -24,6 +25,9 @@ use std::time::{Duration, Instant};
 
 /// One frame of a 60 Hz display: the fastest the loop runs, as vsync paces a window.
 const FRAME: Duration = Duration::from_micros(16_667);
+/// How long a tapping finger stays down: long enough to draw a pressed look, far short of
+/// egui's long press.
+const TAP: Duration = Duration::from_millis(80);
 /// A repaint due sooner than this keeps a read from calling the screen settled.
 const SOON: Duration = Duration::from_millis(50);
 /// Refs remembered from earlier reads, so a stale one can say what it was; also the most
@@ -50,8 +54,11 @@ pub(crate) struct Runner<A> {
     max_size: Option<egui::Vec2>,
     start: Instant,
     last_step: Instant,
-    /// When a frame last carried pointer input: a move, a press, or a wheel turn.
+    /// When a frame last carried pointer input: a move, a press, or a wheel turn. `None` once
+    /// the pointer leaves, as a lifted finger's does.
     last_pointer: Option<Instant>,
+    /// What pointed last.
+    pointed_with: Pointer,
     /// When the app next wants a frame; set by its repaint requests.
     deadline: Deadline,
     queue: VecDeque<FrameInput>,
@@ -137,6 +144,7 @@ impl<A: eframe::App> Runner<A> {
             start: now,
             last_step: now - FRAME,
             last_pointer: None,
+            pointed_with: Pointer::Mouse,
             deadline,
             queue: VecDeque::new(),
             last_output: egui::FullOutput::default(),
@@ -199,6 +207,9 @@ impl<A: eframe::App> Runner<A> {
 
     /// The reply to a request, or the reply that refused it.
     fn handle(&mut self, id: u64, request: Request) -> Result<Reply, Reply> {
+        if let Some(why) = surface::refuse(self.surface, self.ctx.os(), &request) {
+            return Err(bad_request(id, why));
+        }
         match request {
             // The server answers these two itself; they stay here to keep the match whole.
             Request::Info => Ok(self.shared.catalog.info(id)),
@@ -246,6 +257,15 @@ impl<A: eframe::App> Runner<A> {
                 let frames = input::held(input::click(at, input::button(button), m), m);
                 Ok(self.act(id, frames, observe, max_ms))
             }
+            Request::Tap {
+                target,
+                observe,
+                max_ms,
+            } => {
+                let at = self.locate_click(id, &target)?;
+                let lift = self.tap(at);
+                Ok(self.act(id, vec![lift], observe, max_ms))
+            }
             Request::Hover {
                 target,
                 observe,
@@ -267,7 +287,15 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let at = self.locate(id, &target)?;
                 let field = self.field_named(&target);
-                let reply = self.act(id, input::type_text(at, text, self.mac()), observe, max_ms);
+                let press = match self.pointing() {
+                    Pointer::Mouse => {
+                        let primary = egui::PointerButton::Primary;
+                        FrameInput::events(input::click(at, primary, egui::Modifiers::NONE))
+                    }
+                    Pointer::Finger => self.tap(at),
+                };
+                let typed = input::text_at_end(text, self.mac());
+                let reply = self.act(id, vec![press, typed], observe, max_ms);
                 match field.filter(|(_, w)| !self.has_focus(w)) {
                     None => Ok(reply),
                     Some((r, w)) => {
@@ -318,7 +346,11 @@ impl<A: eframe::App> Runner<A> {
                     None => self.window().center(),
                 };
                 let paths = input::absolute_files(&paths).map_err(|e| bad_request(id, e))?;
-                Ok(self.act(id, input::drop_files(paths, at), observe, max_ms))
+                let mut frames = input::drop_files(paths, at);
+                if !self.pointers().contains(&Pointer::Mouse) {
+                    frames.push(FrameInput::events(vec![egui::Event::PointerGone]));
+                }
+                Ok(self.act(id, frames, observe, max_ms))
             }
             Request::SetClipboard { text } => Ok(self.set_clipboard(id, text)),
             Request::Resize { width, height } => self.resize(id, width, height),
@@ -346,6 +378,20 @@ impl<A: eframe::App> Runner<A> {
                 observe,
                 max_ms,
             } => self.command(id, &name, args, observe, max_ms),
+        }
+    }
+
+    /// What may point at this run's screen.
+    fn pointers(&self) -> &'static [Pointer] {
+        surface::pointers(self.surface, self.ctx.os())
+    }
+
+    /// What presses where either could, as to focus a field: the run's one pointer, or on a
+    /// run with both, the one that pointed last.
+    fn pointing(&self) -> Pointer {
+        match self.pointers() {
+            [one] => *one,
+            _ => self.pointed_with,
         }
     }
 
@@ -383,9 +429,7 @@ impl<A: eframe::App> Runner<A> {
     fn step(&mut self) {
         *lock(&self.deadline) = None;
         let input = self.queue.pop_front().unwrap_or_default();
-        if input.events.iter().any(is_pointer) {
-            self.last_pointer = Some(Instant::now());
-        }
+        self.note_pointer(&input.events);
         let raw = self.raw_input(input);
         let mut out = self.run_app(raw);
         self.renderer.handle_delta(&mut out.textures_delta);
@@ -393,6 +437,25 @@ impl<A: eframe::App> Runner<A> {
         self.latest = self.capture(&mut out);
         self.note_seen();
         self.last_output = out;
+    }
+
+    /// Notes when the pointer last moved and what moved it, for tooltips and for typing.
+    fn note_pointer(&mut self, events: &[egui::Event]) {
+        if events.iter().any(|e| matches!(e, egui::Event::PointerGone)) {
+            self.last_pointer = None;
+            return;
+        }
+        if !events.iter().any(is_pointer) {
+            return;
+        }
+        self.last_pointer = Some(Instant::now());
+        self.pointed_with = match events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Touch { .. }))
+        {
+            true => Pointer::Finger,
+            false => Pointer::Mouse,
+        };
     }
 
     /// The app's part of a frame, timed: its input hook, `logic` then `ui`, its output hook.
@@ -578,6 +641,38 @@ impl<A: eframe::App> Runner<A> {
             self.pace();
             self.step();
         }
+    }
+
+    /// Frames until `time` has passed since the last one began, one at least, so the next frame
+    /// comes that long after it. A slow frame shortens the count, never the time.
+    fn rest(&mut self, time: Duration) {
+        let end = self.last_step + time;
+        loop {
+            self.pace();
+            self.step();
+            if Instant::now().max(self.last_step + FRAME) >= end {
+                return;
+            }
+        }
+    }
+
+    /// Puts a finger down at `at`. A mouse left on the screen goes first, in a frame of its own,
+    /// or egui reads the landing as a move from the mouse's place and drags by that much.
+    fn land(&mut self, at: Pos2) {
+        if self.ctx.input(|i| i.pointer.has_pointer()) {
+            let gone = vec![egui::Event::PointerGone];
+            self.queue.push_back(FrameInput::events(gone));
+        }
+        let down = finger::down(finger::FIRST, at);
+        self.queue.push_back(FrameInput::events(down));
+        self.play();
+    }
+
+    /// Puts a finger down for a tap and returns the frame that lifts it.
+    fn tap(&mut self, at: Pos2) -> FrameInput {
+        self.land(at);
+        self.rest(TAP);
+        FrameInput::events(finger::up(finger::FIRST, at))
     }
 
     /// Frames until two in a row show the same widgets with no repaint due soon, no tooltip

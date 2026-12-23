@@ -161,23 +161,16 @@ pub(crate) fn hover(at: Pos2) -> Vec<FrameInput> {
     vec![FrameInput::events(vec![Event::PointerMoved(at)])]
 }
 
-/// A click to focus the target, then on the next frame the caret to the end and the text.
-/// A click soon after another selects a word, and a click lands the caret mid text; moving
-/// to the end first means the text always goes after what the field holds.
-pub(crate) fn type_text(at: Pos2, text: String, mac: bool) -> Vec<FrameInput> {
+/// The caret to the end of the focused field, then the text. A click soon after another
+/// selects a word, and a click lands the caret mid text; moving to the end first means the
+/// text always goes after what the field holds.
+pub(crate) fn text_at_end(text: String, mac: bool) -> FrameInput {
     let command = Modifiers {
         command: true,
         ..Modifiers::default()
     };
     let end = tap(Key::ArrowDown, modifiers(&command, mac));
-    vec![
-        FrameInput::events(click(
-            at,
-            egui::PointerButton::Primary,
-            egui::Modifiers::NONE,
-        )),
-        FrameInput::events(end.into_iter().chain([Event::Text(text)]).collect()),
-    ]
+    FrameInput::events(end.into_iter().chain([Event::Text(text)]).collect())
 }
 
 /// The pointer moves to `at` and the wheel turns by `delta` points.
@@ -402,13 +395,11 @@ mod tests {
     }
 
     #[test]
-    fn typing_clicks_first_then_types() {
-        let frames = type_text(egui::pos2(1.0, 2.0), "hi".into(), false);
-        assert_eq!(frames.len(), 2);
-        assert_eq!(frames[0].events.len(), 3);
-        assert_eq!(frames[1].events.last(), Some(&Event::Text("hi".into())));
+    fn text_goes_in_after_the_caret_moves_to_the_end() {
+        let frame = text_at_end("hi".into(), false);
+        assert_eq!(frame.events.last(), Some(&Event::Text("hi".into())));
         assert!(matches!(
-            frames[1].events[0],
+            frame.events[0],
             Event::Key { key: Key::ArrowDown, pressed: true, modifiers, .. } if modifiers.command
         ));
     }
