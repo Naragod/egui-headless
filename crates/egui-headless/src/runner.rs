@@ -28,6 +28,9 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// How long a tapping finger stays down: long enough to draw a pressed look, far short of
 /// egui's long press.
 const TAP: Duration = Duration::from_millis(80);
+/// The longest a finger waits at a swipe's end for egui to read it as still. It takes about
+/// 100 ms.
+const STILL: Duration = Duration::from_millis(500);
 /// A repaint due sooner than this keeps a read from calling the screen settled.
 const SOON: Duration = Duration::from_millis(50);
 /// Refs remembered from earlier reads, so a stale one can say what it was; also the most
@@ -348,6 +351,23 @@ impl<A: eframe::App> Runner<A> {
                 let start = self.locate(id, &from)?;
                 let end = self.locate(id, &to)?;
                 Ok(self.drag(id, (start, end), &frames_at, observe, max_ms))
+            }
+            Request::Swipe {
+                from,
+                to,
+                delta,
+                rest,
+                frames_at,
+                observe,
+                max_ms,
+            } => {
+                let start = self.locate(id, &from)?;
+                let end = match (to, delta) {
+                    (Some(to), _) => self.locate(id, &to)?,
+                    (None, by) => self.moved_by(id, start, by.unwrap_or_default().into())?,
+                };
+                self.long_enough(id, start, end)?;
+                Ok(self.swipe(id, (start, end), rest, &frames_at, observe, max_ms))
             }
             Request::DropFiles {
                 paths,
@@ -1002,31 +1022,120 @@ impl<A: eframe::App> Runner<A> {
         observe: Observe,
         max_ms: u64,
     ) -> Reply {
-        let mut stops = stops.to_vec();
-        stops.sort_by(f32::total_cmp);
-        stops.dedup();
+        let stops = in_order(stops);
         let mut legs = input::drag_legs(from, to, &stops);
         let last = legs.pop().unwrap_or_default();
-        let mut parts = Vec::new();
+        let mut parts = String::new();
         for (leg, stop) in legs.into_iter().zip(&stops) {
-            self.queue.extend(leg);
-            self.play();
-            let settled = self.settle(max_ms);
-            let (before, s) = self.hand_over(settled);
             let at = from.lerp(to, *stop);
-            parts.push(format!(
+            parts += &format!(
                 "at {:.0}% of the drag, pointer at {:.0},{:.0}, button down:\n{}",
                 stop * 100.0,
                 at.x,
                 at.y,
-                scene::diff(before, &s)
-            ));
+                self.changed_after(leg, max_ms)
+            );
         }
-        let reply = self.act(id, last, observe, max_ms);
-        match parts.is_empty() {
-            true => reply,
-            false => with_note(reply, &format!("{}at the end:", parts.concat())),
+        with_stops(self.act(id, last, observe, max_ms), &parts)
+    }
+
+    /// Plays one leg of a drag or swipe, settles, and says what changed since the last read.
+    fn changed_after(&mut self, leg: Vec<FrameInput>, max_ms: u64) -> String {
+        self.queue.extend(leg);
+        self.play();
+        let settled = self.settle(max_ms);
+        let (before, s) = self.hand_over(settled);
+        scene::diff(before, &s)
+    }
+
+    /// Swipes a finger from one point to another. It lifts while it moves, so a list coasts,
+    /// unless `rest` has it stand still first. At each of `stops` it rests and the reply says
+    /// what changed by then.
+    fn swipe(
+        &mut self,
+        id: u64,
+        (from, to): (Pos2, Pos2),
+        rest: bool,
+        stops: &[f32],
+        observe: Observe,
+        max_ms: u64,
+    ) -> Reply {
+        let first_touch = !self.ctx.input(|i| i.has_touch_screen());
+        let stops = in_order(stops);
+        let mut legs = finger::swipe_legs(from, to, &stops);
+        let last = legs.pop().unwrap_or_default();
+        self.land(from);
+        let mut parts = String::new();
+        for (leg, stop) in legs.into_iter().zip(&stops) {
+            let at = from.lerp(to, *stop);
+            parts += &format!(
+                "at {:.0}% of the swipe, finger down at {:.0},{:.0}:\n{}",
+                stop * 100.0,
+                at.x,
+                at.y,
+                self.changed_after(leg, max_ms)
+            );
         }
+        self.queue.extend(last);
+        self.play();
+        if rest {
+            self.rest_until_still();
+        }
+        let lift = finger::up(finger::FIRST, to);
+        self.queue.push_back(FrameInput::events(lift));
+        self.play();
+        let stalled = !rest && !self.finger_moves();
+        let reply = with_stops(self.act(id, Vec::new(), observe, max_ms), &parts);
+        let notes = [
+            first_touch.then_some(FIRST_TOUCH),
+            stalled.then_some(NO_SPEED),
+        ];
+        notes.into_iter().flatten().fold(reply, with_note)
+    }
+
+    /// Whether egui reads the pointer as moving, on the last frame.
+    fn finger_moves(&self) -> bool {
+        self.ctx.input(|i| i.pointer.is_moving())
+    }
+
+    /// Holds the finger where it is until egui reads its speed as zero, so a list it drags
+    /// stops where it does.
+    fn rest_until_still(&mut self) {
+        let end = Instant::now() + STILL;
+        while self.finger_moves() && Instant::now() < end {
+            self.pace();
+            self.step();
+        }
+    }
+
+    /// Where a swipe from `from` by `delta` ends, refused past the window's edge with the
+    /// farthest it may go.
+    fn moved_by(&self, id: u64, from: Pos2, delta: egui::Vec2) -> Result<Pos2, Reply> {
+        let window = self.window();
+        finger::end_of(from, delta, window).map_err(|far| {
+            bad_request(
+                id,
+                format!(
+                    "a swipe from {:.0},{:.0} by {},{} leaves the {:.0}x{:.0} window; the farthest from here is dx {}, dy {}",
+                    from.x, from.y, delta.x, delta.y, window.width(), window.height(), far.x, far.y
+                ),
+            )
+        })
+    }
+
+    /// Refuses a swipe so short that egui reads it as a tap.
+    fn long_enough(&self, id: u64, from: Pos2, to: Pos2) -> Result<(), Reply> {
+        let click = self.ctx.options(|o| o.input_options.max_click_dist);
+        let length = from.distance(to);
+        if length > click {
+            return Ok(());
+        }
+        Err(bad_request(
+            id,
+            format!(
+                "a swipe of {length:.0} points is a tap to this app, which takes up to {click:.0} for one; move farther, or use ui_tap"
+            ),
+        ))
     }
 
     /// A point from the agent, inside the window. This refuses infinity and NaN too.
@@ -1615,6 +1724,28 @@ fn with_tail(mut reply: Reply, lines: &str) -> Reply {
     reply
 }
 
+/// What a run's first swipe may run into: egui 0.38 lets a finger drag a `ScrollArea` once it
+/// has seen a touch, and tests a press against the frame before.
+const FIRST_TOUCH: &str = "note: this is the run's first touch, and egui lets a finger scroll a list from the second one on. If a list did not move, swipe again";
+const NO_SPEED: &str =
+    "note: the finger had no speed at the lift, as when frames run slow, so nothing coasts";
+
+/// The stops of a drag or swipe in rising order, each once.
+fn in_order(stops: &[f32]) -> Vec<f32> {
+    let mut stops = stops.to_vec();
+    stops.sort_by(f32::total_cmp);
+    stops.dedup();
+    stops
+}
+
+/// A drag's or swipe's reply after the `parts` its stops gave, if any.
+fn with_stops(reply: Reply, parts: &str) -> Reply {
+    match parts.is_empty() {
+        true => reply,
+        false => with_note(reply, &format!("{parts}at the end:")),
+    }
+}
+
 /// How near to the app's long press a finger may lift and be read as neither.
 const LONG_PRESS_GAP: f64 = 0.05;
 
@@ -1783,6 +1914,12 @@ fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lift_within_50_ms_of_the_long_press_gets_a_note() {
+        let noted = |ms| near_long_press(Duration::from_millis(ms), 0.4).is_some();
+        assert_eq!([340, 360, 440, 460].map(noted), [false, true, true, false]);
+    }
 
     #[test]
     fn a_transparent_picture_takes_the_clear_colour() {

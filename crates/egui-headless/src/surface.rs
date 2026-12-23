@@ -93,6 +93,7 @@ fn act(request: &Request) -> Option<(&'static str, Pointer)> {
         Request::Drag { .. } => Some(("ui_drag", Pointer::Mouse)),
         Request::Tap { .. } => Some(("ui_tap", Pointer::Finger)),
         Request::Hold { .. } => Some(("ui_hold", Pointer::Finger)),
+        Request::Swipe { .. } => Some(("ui_swipe", Pointer::Finger)),
         Request::Info
         | Request::Scene { .. }
         | Request::Edges { .. }
@@ -153,7 +154,11 @@ mod tests {
     }
 
     fn finger_acts() -> Vec<Request> {
-        vec![request("tap", json!({})), request("hold", json!({}))]
+        vec![
+            request("tap", json!({})),
+            request("hold", json!({})),
+            request("swipe", json!({ "from": { "point": AT } })),
+        ]
     }
 
     /// Whether every one of `acts` runs, or none does.

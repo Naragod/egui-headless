@@ -183,6 +183,14 @@ pub const DEFAULT_HOLD_MS: u64 = 1000;
 /// The longest a `Hold` may last.
 pub const MAX_HOLD_MS: u64 = 10_000;
 
+/// How long a swipe that names no `max_ms` waits for the screen to settle: a list coasts for
+/// up to about 4 s after a flick.
+pub const DEFAULT_SWIPE_MAX_MS: u64 = 5000;
+
+fn default_swipe_max_ms() -> u64 {
+    DEFAULT_SWIPE_MAX_MS
+}
+
 fn default_max_ms() -> u64 {
     DEFAULT_MAX_MS
 }
@@ -288,6 +296,26 @@ pub enum Request {
     HoverMany {
         targets: Vec<Target>,
         #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// A finger down on `from`, moved in a straight line over about 200 ms, then up. Give `to`
+    /// or `delta`, not both. It lifts moving, so a list coasts on; with `rest` it stands still
+    /// first and nothing coasts.
+    Swipe {
+        from: Target,
+        #[serde(default)]
+        to: Option<Target>,
+        /// How far the finger moves in points; negative `dy` travels down a list.
+        #[serde(default)]
+        delta: Option<[f32; 2]>,
+        #[serde(default)]
+        rest: bool,
+        /// As on `Drag`, the finger down at each stop. Takes `rest`, since each stop is one.
+        #[serde(default)]
+        frames_at: Vec<f32>,
+        #[serde(default)]
+        observe: Observe,
+        #[serde(default = "default_swipe_max_ms")]
         max_ms: u64,
     },
     /// Click the target to focus it, or tap it where a finger points, move the caret to the end of what it holds, then type.
@@ -504,6 +532,10 @@ mod tests {
         let drag = parse(r#""op":"drag","from":{"point":[80.5,320.25]},"to":{"point":[1.0,2.50]}"#);
         assert!(
             matches!(drag, Request::Drag { from, to, .. } if from == point && to == Target::Point([1.0, 2.5]))
+        );
+        let swipe = parse(r#""op":"swipe","from":{"point":[80.5,320.25]},"delta":[0.5,-1.5e1]"#);
+        assert!(
+            matches!(swipe, Request::Swipe { from, delta, max_ms: 5000, .. } if from == point && delta == Some([0.5, -15.0]))
         );
         let scene = parse(r#""op":"scene","region":[0.5,1.5,100.25,40.75]"#);
         assert!(
