@@ -178,8 +178,17 @@ pub const MAX_WAIT_MS: u64 = 60_000;
 /// within a few minutes.
 pub const MAX_HOVERS: usize = 60;
 
+/// How long a `Hold` that names no `ms` lasts: past egui's long press, 800 ms.
+pub const DEFAULT_HOLD_MS: u64 = 1000;
+/// The longest a `Hold` may last.
+pub const MAX_HOLD_MS: u64 = 10_000;
+
 fn default_max_ms() -> u64 {
     DEFAULT_MAX_MS
+}
+
+fn default_hold_ms() -> u64 {
+    DEFAULT_HOLD_MS
 }
 
 /// Every request the app answers.
@@ -192,6 +201,7 @@ fn default_max_ms() -> u64 {
 ///   add `"settled"` and `"after_scene"`, the number of the last scene read before the picture
 /// - `UiBlocked` errors: `{"request": "dropped" | "running", "last_scene": 4}`
 /// - `Log`: `{"records": [{"seq": 3, "kind": "panic", "text": "..."}], "next": 4}`
+/// - `Hold` with a `path` adds `"path"` to what an action carries
 /// - Actions and reads: `{"scene": 12, "settled": true}`
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -247,6 +257,20 @@ pub enum Request {
     /// A finger down on the target for a moment, then up. No pointer stays behind.
     Tap {
         target: Target,
+        #[serde(default)]
+        observe: Observe,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// A finger held still on the target for `ms`, then up: a long press, or a look at what
+    /// shows under a finger. The reply says what changed while it was held, then after.
+    Hold {
+        target: Target,
+        #[serde(default = "default_hold_ms")]
+        ms: u64,
+        /// Save a PNG here of the screen right before the lift.
+        #[serde(default)]
+        path: Option<String>,
         #[serde(default)]
         observe: Observe,
         #[serde(default = "default_max_ms")]
@@ -462,6 +486,8 @@ mod tests {
         assert!(matches!(click, Request::Click { target, .. } if target == point));
         let tap = parse(r#""op":"tap","target":{"point":[80.5,320.25]}"#);
         assert!(matches!(tap, Request::Tap { target, max_ms: 1500, .. } if target == point));
+        let hold = parse(r#""op":"hold","target":{"point":[80.5,320.25]}"#);
+        assert!(matches!(hold, Request::Hold { target, ms: 1000, .. } if target == point));
         let hover = parse(r#""op":"hover","target":{"point":[80.5,320.25]}"#);
         assert!(matches!(hover, Request::Hover { target, .. } if target == point));
         let many = parse(r#""op":"hover_many","targets":[{"point":[80.5,320.25]},{"ref":"w1"}]"#);

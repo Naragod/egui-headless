@@ -3,7 +3,8 @@
 
 use crate::journal::{self, Journal};
 use crate::protocol::{
-    Envelope, ErrorKind, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply, Request, Surface,
+    Envelope, ErrorKind, MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply,
+    Request, Surface,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -333,6 +334,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         Request::Scene { max_ms, .. }
         | Request::Click { max_ms, .. }
         | Request::Tap { max_ms, .. }
+        | Request::Hold { max_ms, .. }
         | Request::Hover { max_ms, .. }
         | Request::HoverMany { max_ms, .. }
         | Request::TypeText { max_ms, .. }
@@ -359,6 +361,11 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
     }
     if let Request::HoverMany { targets, .. } = request {
         check_hovers(targets.len())?;
+    }
+    if let Request::Hold { ms, .. } = request
+        && !(1..=MAX_HOLD_MS).contains(ms)
+    {
+        return Err(format!("ms takes 1 to {MAX_HOLD_MS}; got {ms}"));
     }
     Ok(())
 }
