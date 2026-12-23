@@ -244,6 +244,14 @@ pub enum Request {
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
+    /// A finger down on the target for a moment, then up. No pointer stays behind.
+    Tap {
+        target: Target,
+        #[serde(default)]
+        observe: Observe,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
     Hover {
         target: Target,
         #[serde(default)]
@@ -258,7 +266,7 @@ pub enum Request {
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
-    /// Click the target to focus it, move the caret to the end of what it holds, then type.
+    /// Click the target to focus it, or tap it where a finger points, move the caret to the end of what it holds, then type.
     /// The text always lands after the field's existing text, however soon it follows a click.
     TypeText {
         target: Target,
@@ -452,6 +460,8 @@ mod tests {
         let point = Target::Point([80.5, 320.25]);
         let click = parse(r#""op":"click","target":{"point":[80.5,320.25]}"#);
         assert!(matches!(click, Request::Click { target, .. } if target == point));
+        let tap = parse(r#""op":"tap","target":{"point":[80.5,320.25]}"#);
+        assert!(matches!(tap, Request::Tap { target, max_ms: 1500, .. } if target == point));
         let hover = parse(r#""op":"hover","target":{"point":[80.5,320.25]}"#);
         assert!(matches!(hover, Request::Hover { target, .. } if target == point));
         let many = parse(r#""op":"hover_many","targets":[{"point":[80.5,320.25]},{"ref":"w1"}]"#);

@@ -332,6 +332,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
     let max_ms = match request {
         Request::Scene { max_ms, .. }
         | Request::Click { max_ms, .. }
+        | Request::Tap { max_ms, .. }
         | Request::Hover { max_ms, .. }
         | Request::HoverMany { max_ms, .. }
         | Request::TypeText { max_ms, .. }
