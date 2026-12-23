@@ -10,7 +10,7 @@ pub mod demo;
 pub mod edge;
 pub mod probe;
 
-use egui_headless::protocol::{ErrorKind, READY_ENV, Ready, Reply, SIZE_ENV};
+use egui_headless::protocol::{ErrorKind, READY_ENV, Ready, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -23,8 +23,9 @@ pub const CHILD_ENV: &str = "EGUI_HEADLESS_TEST_CHILD";
 pub const READY_FILE: &str = "ready.json";
 /// The file in an app's folder that its stderr goes to.
 pub const STDERR_FILE: &str = "stderr.log";
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 6] = [
     SIZE_ENV,
+    SURFACE_ENV,
     egui_headless::ADDR_ENV,
     egui_headless::TOKEN_ENV,
     egui_headless::PIXELS_PER_POINT_ENV,
