@@ -26,6 +26,8 @@ pub struct Probe {
     outputs: usize,
     bumps: usize,
     pressed: String,
+    /// The keys held with the last J pressed: `ctrl`, or `cmd` on a Mac.
+    held: &'static str,
     release: Option<PathBuf>,
     /// When a background thread asked for a repaint, and when a frame first saw it.
     woke: Arc<Mutex<Option<Instant>>>,
@@ -47,6 +49,7 @@ impl Probe {
             outputs: 0,
             bumps: 0,
             pressed: "nothing".into(),
+            held: "none",
             release: std::env::var_os(RELEASE_ENV).map(PathBuf::from),
             frame: std::env::var(FRAME_MS_ENV)
                 .ok()
@@ -66,6 +69,12 @@ impl Probe {
             "theme": format!("{:?}", self.ctx.theme()),
             "os": format!("{:?}", self.ctx.os()),
         })
+    }
+
+    /// The app's Command J shortcut as it reads on this system, and the key J came with.
+    fn shortcut(&self) -> String {
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::J);
+        format!("{} got {}", self.ctx.format_shortcut(&shortcut), self.held)
     }
 
     fn repaint_later(&self) {
@@ -185,6 +194,21 @@ impl eframe::App for Probe {
             .iter()
             .filter(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
             .count();
+        for e in &raw.events {
+            if let egui::Event::Key {
+                key: egui::Key::J,
+                pressed: true,
+                modifiers,
+                ..
+            } = e
+            {
+                self.held = match (modifiers.ctrl, modifiers.mac_cmd) {
+                    (true, false) => "ctrl",
+                    (false, true) => "cmd",
+                    _ => "neither or both",
+                };
+            }
+        }
     }
 
     fn output_hook(&mut self, _ctx: &egui::Context, _output: &mut egui::FullOutput) {
@@ -277,6 +301,11 @@ pub fn main() -> eframe::Result {
             "style",
             "The app's theme, style, and OS as egui sees them",
             |p: &mut Probe, _| Ok(p.style()),
+        )
+        .command(
+            "shortcut",
+            "The Command J shortcut in words, and the key the last J came with",
+            |p: &mut Probe, _| Ok(json!(p.shortcut())),
         )
         .command(
             "repaint_later",

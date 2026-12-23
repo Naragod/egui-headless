@@ -4,7 +4,7 @@ mod common;
 
 use common::probe::{FRAME_MS_ENV, MIN_SIZE_ENV, RELEASE_ENV};
 use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table};
-use egui_headless::protocol::{ErrorKind, Reply};
+use egui_headless::protocol::{ErrorKind, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -690,4 +690,88 @@ fn a_chart_painted_on_one_named_box_lists_its_words_and_bars() {
             "{bar}: {part}"
         );
     }
+}
+
+fn on(surface: &str) -> App {
+    App::start_with("probe", &[(SURFACE_ENV, surface)])
+}
+
+fn assert_size(c: &mut Client, size: &str) {
+    let scene = c.ok(json!({ "op": "scene" })).text;
+    assert!(scene.contains(&format!(" · phone · {size} pt")), "{scene}");
+}
+
+#[test]
+fn a_surface_sets_the_os_the_app_sees_and_names_itself() {
+    for (surface, os, size) in [
+        ("phone", "Android", "360x780 pt"),
+        ("tablet", "Android", "753x1205 pt"),
+        ("windows", "Windows", "1280x800 pt"),
+        ("mac", "Mac", "1280x800 pt"),
+    ] {
+        let app = on(surface);
+        let mut c = app.client();
+        assert_eq!(c.command_result("style", json!({}))["os"], os, "{surface}");
+        let scene = c.ok(json!({ "op": "scene" })).text;
+        let head = scene.lines().next().expect("a header");
+        assert!(head.contains(&format!(" · {surface} · {size}")), "{head}");
+        let info = c.ok(json!({ "op": "info" }));
+        assert_eq!(info.data.expect("data")["surface"], surface);
+    }
+}
+
+#[test]
+fn a_run_with_no_surface_names_none() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let scene = c.ok(json!({ "op": "scene" })).text;
+    assert!(scene.contains(" · 1280x800 pt"), "{scene}");
+    assert_eq!(scene.matches(" · mac").count(), 0, "{scene}");
+    let info = c.ok(json!({ "op": "info" })).data.expect("data");
+    assert_eq!(info["surface"], Value::Null);
+}
+
+#[test]
+fn a_phone_ignores_the_apps_window_limits_and_still_resizes() {
+    let app = App::start_with(
+        "probe",
+        &[(SURFACE_ENV, "phone"), (MIN_SIZE_ENV, "900x600")],
+    );
+    let mut c = app.client();
+    assert_size(&mut c, "360x780");
+    c.command("min_size", json!({ "width": 800.0, "height": 700.0 }));
+    assert_size(&mut c, "360x780");
+    c.ok(json!({ "op": "resize", "width": 780.0, "height": 360.0 }));
+    assert_size(&mut c, "780x360");
+}
+
+#[test]
+fn a_size_setting_wins_over_the_surface() {
+    let app = App::start_with("probe", &[(SURFACE_ENV, "phone"), (SIZE_ENV, "412x915")]);
+    assert_size(&mut app.client(), "412x915");
+}
+
+#[test]
+fn the_shortcut_key_follows_the_surface() {
+    for (surface, words) in [
+        ("windows", "Ctrl+J got ctrl"),
+        ("phone", "Ctrl+J got ctrl"),
+        ("mac", "Cmd+J got cmd"),
+    ] {
+        let app = on(surface);
+        let mut c = app.client();
+        c.ok(json!({ "op": "press_key", "key": "J", "modifiers": { "command": true } }));
+        assert_eq!(c.command_result("shortcut", json!({})), words, "{surface}");
+    }
+}
+
+#[test]
+fn typing_appends_on_a_surface_with_ctrl() {
+    let app = App::start_with("demo", &[(SURFACE_ENV, "windows")]);
+    let mut c = app.client();
+    let field = c.ref_of("textinput", "New task");
+    for text in ["Pay ", "rent"] {
+        c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": text }));
+    }
+    assert_eq!(find(&c.table(), "textinput", "New task").value, "Pay rent");
 }
