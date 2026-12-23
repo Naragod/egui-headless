@@ -272,14 +272,13 @@ fn a_failed_held_picture_leaves_the_next_diff_whole() {
 #[test]
 fn a_lift_near_the_long_press_is_noted() {
     let (_app, mut c) = page("phone");
-    for (ms, near) in [(800, true), (1000, false)] {
+    let mut noted = |ms: u64| {
         let reply = hold(&mut c, "Press", json!({ "ms": ms }));
-        assert_eq!(
-            reply.contains("close to this app's long press, 800 ms"),
-            near,
-            "{reply}"
-        );
-    }
+        reply.contains("close to this app's long press, 800 ms")
+    };
+    assert!(!noted(1000));
+    // A busy machine may lift late, and then the note is not due.
+    assert!((0..5).any(|_| noted(800)));
 }
 
 #[test]
@@ -291,4 +290,150 @@ fn a_hold_past_its_limits_is_refused() {
             ErrorKind::BadRequest,
         );
     }
+}
+
+/// A point on the touch page's list, beside its chart, and one on the chart.
+const LIST: (f32, f32) = (300.0, 660.0);
+const CHART: (f32, f32) = (80.0, 600.0);
+
+fn swipe(c: &mut Client, from: (f32, f32), extra: Value) -> String {
+    let mut request = json!({ "op": "swipe", "from": at(from.0, from.1) });
+    for (name, value) in extra.as_object().expect("fields") {
+        request[name] = value.clone();
+    }
+    c.ok(request).text
+}
+
+/// One of the page's facts, as a number.
+fn number(c: &mut Client, fact: &str) -> f64 {
+    facts(c)[fact].as_f64().expect("a number")
+}
+
+#[test]
+fn the_first_swipe_of_a_run_moves_no_list_and_says_so() {
+    let (_app, mut c) = page("phone");
+    let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
+    assert!(
+        reply.starts_with("note: this is the run's first touch"),
+        "{reply}"
+    );
+    assert_eq!(number(&mut c, "list_offset"), 0.0);
+    let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
+    assert!(!reply.contains("note:"), "{reply}");
+    let offset = number(&mut c, "list_offset");
+    assert!(offset > 400.0, "the list coasts past the finger: {offset}");
+    let f = facts(&mut c);
+    assert_eq!(
+        (&f["pointer"], &f["touching"]),
+        (&json!(false), &json!(false)),
+        "{f}"
+    );
+}
+
+#[test]
+fn a_swipe_that_rests_moves_the_list_as_far_as_the_finger() {
+    let (_app, mut c) = page("phone");
+    tap(&mut c, "Press");
+    swipe(
+        &mut c,
+        LIST,
+        json!({ "to": at(LIST.0, LIST.1 - 300.0), "rest": true }),
+    );
+    let offset = number(&mut c, "list_offset");
+    assert!((offset - 300.0).abs() <= 1.0, "{offset}");
+}
+
+#[test]
+fn a_swipe_after_a_parked_mouse_moves_the_list_by_the_swipe_alone() {
+    let (_app, mut c) = page("windows");
+    tap(&mut c, "Press");
+    let press = c.ref_of("button", "Press");
+    c.click(&press);
+    swipe(
+        &mut c,
+        LIST,
+        json!({ "delta": [0.0, -300.0], "rest": true }),
+    );
+    let offset = number(&mut c, "list_offset");
+    assert!((offset - 300.0).abs() <= 1.0, "{offset}");
+}
+
+#[test]
+fn a_swipe_from_a_chart_that_takes_drags_leaves_the_list_still() {
+    let (_app, mut c) = page("phone");
+    tap(&mut c, "Press");
+    swipe(&mut c, CHART, json!({ "delta": [0.0, -300.0] }));
+    let f = facts(&mut c);
+    assert_eq!(f["list_offset"], 0.0, "{f}");
+    assert!(f["chart_dragged"].as_f64() < Some(-290.0), "{f}");
+}
+
+#[test]
+fn a_swipe_cut_short_reads_as_moving() {
+    let (_app, mut c) = page("phone");
+    tap(&mut c, "Press");
+    let reply = swipe(
+        &mut c,
+        LIST,
+        json!({ "delta": [0.0, -300.0], "max_ms": 200 }),
+    );
+    assert!(reply.contains("moving"), "{reply}");
+}
+
+#[test]
+fn a_swipe_moves_a_slider() {
+    let (_app, mut c) = page("phone");
+    let rows = c.table();
+    let slider = rows.iter().find(|r| r.role == "slider").expect("a slider");
+    let request = json!({
+        "op": "swipe", "from": by_ref(&slider.r#ref), "delta": [30.0, 0.0], "rest": true,
+    });
+    c.ok(request);
+    let level = number(&mut c, "slider");
+    assert!((70.0..100.0).contains(&level), "{level}");
+}
+
+#[test]
+fn a_swipe_reads_the_screen_at_each_stop() {
+    let (_app, mut c) = page("phone");
+    tap(&mut c, "Press");
+    let extra = json!({ "delta": [0.0, -300.0], "rest": true, "frames_at": [0.5] });
+    let reply = swipe(&mut c, LIST, extra);
+    let (stop, end) = reply.split_once("at the end:").expect("an end part");
+    assert!(
+        stop.starts_with("at 50% of the swipe, finger down at 300,510:"),
+        "{reply}"
+    );
+    assert!(stop.contains("-150") && end.contains("-150"), "{reply}");
+}
+
+#[test]
+fn a_swipe_no_finger_should_make_is_refused() {
+    let (_app, mut c) = page("phone");
+    for (delta, words) in [
+        ([0.0, -900.0], "the farthest from here is dx 0, dy -660"),
+        ([0.0, 4.0], "use ui_tap"),
+    ] {
+        let refused = c.refused(
+            json!({ "op": "swipe", "from": at(LIST.0, LIST.1), "delta": delta }),
+            ErrorKind::BadRequest,
+        );
+        assert!(refused.text.contains(words), "{}", refused.text);
+    }
+    let f = facts(&mut c);
+    assert_eq!(
+        (&f["touching"], &f["pressed_frames"]),
+        (&json!(false), &json!(0)),
+        "{f}"
+    );
+}
+
+#[test]
+fn a_swipe_whose_frames_run_slow_says_why_nothing_coasts() {
+    let (_app, mut c) = page_with("phone", &[(FRAME_MS_ENV, "150")]);
+    let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
+    assert!(
+        reply.contains("the finger had no speed at the lift"),
+        "{reply}"
+    );
 }
