@@ -70,9 +70,9 @@ pub(crate) struct Runner<A> {
     latest: Scene,
     /// The last scene a read handed to the agent whole, as a scene or a diff. Diffs run from it.
     last_read: Scene,
-    /// What that read took over, kept until the next request so it can go back when the
-    /// agent never got the reply.
-    handover: Option<Handover>,
+    /// What each read of the last request took over, in order, kept until the next request so
+    /// it can go back when the agent never got the reply.
+    handovers: Vec<Handover>,
     /// Every widget a read has handed out, by ref; a ref acts on the widget it named here.
     known_refs: HashMap<String, Widget>,
     /// Every ref the scenes have handed out, so a widget keeps its ref from frame to frame.
@@ -151,7 +151,7 @@ impl<A: eframe::App> Runner<A> {
             tree: None,
             latest: Scene::default(),
             last_read: Scene::default(),
-            handover: None,
+            handovers: Vec::new(),
             known_refs: HashMap::new(),
             book: scene::RefBook::default(),
             reads: 0,
@@ -198,7 +198,7 @@ impl<A: eframe::App> Runner<A> {
     /// Answers one request. When the asker gave up with ui_blocked, the read the request took
     /// goes back, so the next diff still runs from the last scene the agent saw.
     fn answer(&mut self, id: u64, request: Request, reply: &Sender<Reply>) {
-        self.handover = None;
+        self.handovers.clear();
         let answer = self.handle(id, request).unwrap_or_else(|refused| refused);
         if reply.send(answer).is_err() {
             self.take_back();
@@ -265,6 +265,20 @@ impl<A: eframe::App> Runner<A> {
                 let at = self.locate_click(id, &target)?;
                 let lift = self.tap(at);
                 Ok(self.act(id, vec![lift], observe, max_ms))
+            }
+            Request::Hold {
+                target,
+                ms,
+                path,
+                observe,
+                max_ms,
+            } => {
+                if path.is_some() {
+                    self.picture_fits().map_err(|e| bad_request(id, e))?;
+                }
+                // Like a hover, a hold reads a disabled widget's tooltip.
+                let at = self.locate(id, &target)?;
+                self.hold(id, at, ms, path, observe, max_ms)
             }
             Request::Hover {
                 target,
@@ -746,38 +760,38 @@ impl<A: eframe::App> Runner<A> {
     /// the header notes. Returns the scene the last diff ran from, and this one.
     fn hand_over(&mut self, settled: bool) -> (&Scene, Scene) {
         let s = self.numbered(settled);
-        let handover = Handover {
+        self.handovers.push(Handover {
             before: std::mem::replace(&mut self.last_read, s.clone()),
             seen: std::mem::take(&mut self.seen_since_read),
             copied: self.copied.take(),
             opened_link: self.opened_link.take(),
-        };
-        (&self.handover.insert(handover).before, s)
+        });
+        let taken = self.handovers.len() - 1;
+        (&self.handovers[taken].before, s)
     }
 
     /// A read of part of the screen: the next diff runs from it, so it covers only what changes
     /// after. The seen list and the header notes wait for the next whole read, which prints them.
     fn rebase(&mut self, settled: bool) -> Scene {
         let s = self.numbered(settled);
-        let handover = Handover {
+        self.handovers.push(Handover {
             before: std::mem::replace(&mut self.last_read, s.clone()),
             seen: HashMap::new(),
             copied: None,
             opened_link: None,
-        };
-        self.handover = Some(handover);
+        });
         s
     }
 
-    /// Undoes the last read the next diff runs from, for a reply nobody received.
+    /// Undoes every read this request made, last first, for a reply nobody received: the next
+    /// diff runs from the scene the agent saw before it.
     fn take_back(&mut self) {
-        let Some(h) = self.handover.take() else {
-            return;
-        };
-        self.last_read = h.before;
-        self.seen_since_read.extend(h.seen);
-        self.copied = self.copied.take().or(h.copied);
-        self.opened_link = self.opened_link.take().or(h.opened_link);
+        while let Some(h) = self.handovers.pop() {
+            self.last_read = h.before;
+            self.seen_since_read.extend(h.seen);
+            self.copied = self.copied.take().or(h.copied);
+            self.opened_link = self.opened_link.take().or(h.opened_link);
+        }
     }
 
     /// What this read knows that the frame alone cannot tell. Copied text and an opened link
@@ -911,6 +925,71 @@ impl<A: eframe::App> Runner<A> {
             lines.join("\n")
         );
         read_reply(id, text, &s)
+    }
+
+    /// Holds a finger still at `at` for `ms`: what changed by then, the picture `path` asks
+    /// for, and after the lift what `observe` asks. The finger lifts on time whatever the
+    /// picture costs or does, since it is drawn after, from the last frame under the finger.
+    fn hold(
+        &mut self,
+        id: u64,
+        at: Pos2,
+        ms: u64,
+        path: Option<String>,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
+        self.land(at);
+        let landed = self.last_step;
+        self.rest(Duration::from_millis(ms));
+        let settled = !self.repaint_soon();
+        let (before, s) = self.hand_over(settled);
+        let changed = scene::diff(before, &s);
+        let shown = path.map(|path| (path, self.last_output.clone()));
+        let lift = finger::up(finger::FIRST, at);
+        self.queue.push_back(FrameInput::events(lift));
+        self.play();
+        let held = self.last_step - landed;
+        let near = near_long_press(
+            held,
+            self.ctx.options(|o| o.input_options.max_click_duration),
+        );
+        let end = self.act(id, Vec::new(), observe, max_ms);
+        let picture = shown
+            .map(|(path, output)| self.save_held(id, path, &output))
+            .transpose()?;
+        let note = format!(
+            "while held {ms} ms at {:.0},{:.0}:\n{changed}{}{}after the lift:",
+            at.x,
+            at.y,
+            picture
+                .as_ref()
+                .map(|p| format!("{}\n", p.text))
+                .unwrap_or_default(),
+            near.map(|n| format!("{n}\n")).unwrap_or_default(),
+        );
+        Ok(with_data_of(with_note(end, &note), picture))
+    }
+
+    /// Saves the picture of a hold's last frame under the finger. The hold has run by now, so
+    /// a failure says so, and gives back the reads the agent does not get.
+    fn save_held(
+        &mut self,
+        id: u64,
+        path: String,
+        output: &egui::FullOutput,
+    ) -> Result<Reply, Reply> {
+        let saved = self
+            .picture(Some(output))
+            .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))
+            .and_then(|image| save_png(id, &image, path));
+        saved.map_err(|mut failed| {
+            self.take_back();
+            failed
+                .text
+                .push_str(". The hold ran; do not send it again.");
+            failed
+        })
     }
 
     /// A drag that stops at each fraction of the way in `stops`, button down, and says what
@@ -1124,7 +1203,7 @@ impl<A: eframe::App> Runner<A> {
         let settled = self.settle(DEFAULT_MAX_MS);
         self.picture_fits().map_err(|e| bad_request(id, e))?;
         let image = self
-            .picture()
+            .picture(None)
             .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))?;
         let image = match part {
             Some([x, y, w, h]) => image::imageops::crop_imm(&image, x, y, w, h).to_image(),
@@ -1157,11 +1236,11 @@ impl<A: eframe::App> Runner<A> {
         Ok(())
     }
 
-    /// The last frame as a window shows it.
-    fn picture(&mut self) -> Result<image::RgbaImage, String> {
+    /// The last frame as a window shows it, or an earlier one's `output`.
+    fn picture(&mut self, output: Option<&egui::FullOutput>) -> Result<image::RgbaImage, String> {
         let image = self
             .renderer
-            .render(&self.ctx, &self.last_output)
+            .render(&self.ctx, output.unwrap_or(&self.last_output))
             .map_err(|e| e.to_string())?;
         Ok(over(
             image,
@@ -1533,6 +1612,32 @@ fn with_note(mut reply: Reply, note: &str) -> Reply {
 /// A reply with lines after its text.
 fn with_tail(mut reply: Reply, lines: &str) -> Reply {
     reply.text = format!("{}\n{lines}", reply.text.trim_end());
+    reply
+}
+
+/// How near to the app's long press a finger may lift and be read as neither.
+const LONG_PRESS_GAP: f64 = 0.05;
+
+/// A note for a finger that lifted after `held` when egui takes a press of `long` seconds for
+/// a long one: around that moment egui may give neither a click nor a long press.
+fn near_long_press(held: Duration, long: f64) -> Option<String> {
+    let held = held.as_secs_f64();
+    ((held - long).abs() <= LONG_PRESS_GAP).then(|| {
+        format!(
+            "note: the finger lifted after {:.0} ms, close to this app's long press, {:.0} ms; it may give neither a click nor a long press",
+            held * 1000.0,
+            long * 1000.0
+        )
+    })
+}
+
+/// A reply with the data of `other` beside its own.
+fn with_data_of(mut reply: Reply, other: Option<Reply>) -> Reply {
+    if let (Some(serde_json::Value::Object(data)), Some(serde_json::Value::Object(more))) =
+        (&mut reply.data, other.and_then(|o| o.data))
+    {
+        data.extend(more);
+    }
     reply
 }
 
