@@ -81,6 +81,14 @@ impl Names {
         }
     }
 
+    /// A button laid out and never drawn, like one shown on hover.
+    fn undrawn(&mut self, ui: &mut egui::Ui) {
+        ui.scope(|ui| {
+            ui.set_opacity(0.0);
+            let _ = ui.button("Unseen");
+        });
+    }
+
     fn lists(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical()
             .id_salt("long")
@@ -122,6 +130,8 @@ impl eframe::App for Names {
             self.press(ui, "Tipped").on_hover_text("A tip");
             self.fields(ui);
             self.slow_things(ui);
+            self.press(ui, "Delete 10");
+            self.undrawn(ui);
             self.lists(ui);
             if self.spins {
                 ui.spinner();

@@ -105,6 +105,23 @@ fn a_quiet_act_by_name_says_which_control_it_used() {
 }
 
 #[test]
+fn a_name_never_goes_to_a_longer_word_or_number() {
+    let (_app, mut c) = mac();
+    let why = refused(&mut c, click("Delete 1"));
+    assert!(
+        why.contains("no control is named \"Delete 1\". Closest: w"),
+        "{why}"
+    );
+    assert!(why.contains("button \"Delete 10\""), "{why}");
+    // A row it stands on may be one the list has not laid out.
+    assert!(
+        why.contains("nothing laid out; scroll it to be sure"),
+        "{why}"
+    );
+    assert_eq!(last(&mut c), "");
+}
+
+#[test]
 fn twins_are_refused_and_a_ref_from_the_refusal_acts() {
     let (_app, mut c) = mac();
     c.command("twins", json!({ "n": 7 }));
@@ -317,11 +334,14 @@ fn a_wait_keeps_numbers_whole_and_names_what_came_closest() {
     assert!(why.contains("; closest: w"), "{why}");
     assert!(why.contains("label \"12 open\""), "{why}");
     assert!(c.ok(wait("12 open")).text.contains("label \"12 open\""));
+    let reply = c.ok(gone("2 open")).text;
+    assert!(reply.contains("no widget holds \"2 open\""), "{reply}");
+    assert!(reply.contains("label \"12 open\""), "{reply}");
     assert!(
-        c.ok(gone("2 open"))
-            .text
-            .contains("no widget holds \"2 open\"")
+        reply.contains("has \"2 open\" inside a longer number"),
+        "{reply}"
     );
+    assert!(!reply.contains("spelling"), "{reply}");
     let found = c
         .ok(with(wait("12 open"), json!({ "observe": "none" })))
         .text;
@@ -340,4 +360,13 @@ fn a_toast_that_shows_for_a_second_is_still_caught() {
     assert!(reply.text.contains("moving"), "{}", reply.text);
     let reply = c.ok(with(gone("Saved it"), json!({ "max_ms": 3000 }))).text;
     assert!(!reply.contains("spelling"), "{reply}");
+}
+
+#[test]
+fn words_that_are_never_drawn_do_not_end_a_wait() {
+    let (_app, mut c) = mac();
+    let wait = json!({ "op": "wait_for", "text": "Unseen", "max_ms": 100 });
+    let why = timed_out(&mut c, wait);
+    assert!(why.contains("; closest: w"), "{why}");
+    assert!(why.contains("button \"Unseen\""), "{why}");
 }
