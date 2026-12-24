@@ -251,7 +251,15 @@ impl eframe::App for Demo {
             .count();
     }
 
+    /// Everything sits in the part of the screen a phone's bars and keyboard leave.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let safe = egui::UiBuilder::new().max_rect(ui.ctx().content_rect());
+        ui.scope_builder(safe, |ui| self.page(ui));
+    }
+}
+
+impl Demo {
+    fn page(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         egui::Panel::bottom("footer").show(ui, |ui| {
             // Planted fault: the footer is too faint to read.
@@ -346,6 +354,7 @@ pub fn main() -> eframe::Result {
                 app.tasks.clear();
                 Ok(json!({ "tasks": 0 }))
             })
+            .knows_safe_area()
             .run();
     }
     eframe::run_native(
