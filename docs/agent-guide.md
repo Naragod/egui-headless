@@ -431,7 +431,7 @@ bad_request: whc8sxv button "Save note" lies under the keyboard (y438-780). The 
 - A widget with a free part takes the tap there.
 - A swipe that starts on the page and ends over a bar or the keyboard stays with the app.
 - `ui_type_text` closes the keyboard by itself when it lies over the field, and says so: `closed the keyboard, which lay over the field`.
-- Where a size is a guess, as on a `tablet` run, the touch goes to the app with a note: `lies under the button bar (y1157-1205), a guessed size; the device may keep this touch`.
+- Where a size is a guess, as on a `tablet` run or a phone at another size than its own, the touch goes to the app with a note: `lies under the button bar (y1157-1205), a guessed size; the device may keep a touch there`.
 
 `ui_press_key {"key": "BrowserBack"}` is the phone's Back button. While the keyboard is up it closes the keyboard, and the app gets no key:
 
