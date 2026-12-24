@@ -432,13 +432,13 @@ Every failed call starts with a kind, then words. The words say what happened an
 | `building` | The app has not written its ready file yet | Call `app_start` again with the same arguments |
 | `exited` | The app quit. The words hold the end of its stderr | Read the stderr; fix the command or the build |
 | `panicked` | The app panicked. The words hold the panic | Read the panic; `app_log` has more |
-| `refused` | The app's ready file is from another version, or the app is too old to take a `surface` | Rebuild the app and the server from the same version |
-| `bad_ready` | The app's ready file is missing or does not read as one | Check the path given to `app_attach` |
+| `refused` | The app's ready file is from another version, the app is too old to take a `surface`, or an attach names an app this server started | Rebuild the app and the server from the same version; an app the server started needs no attach |
+| `bad_ready` | The file given to `app_attach` is no ready file | Give the path the app wrote its ready file to |
 | `spawn_failed` | The command could not start | Fix `command`, `args`, or `cwd` |
-| `name_taken` | Another call started or attached an app by this name at the same time | `app_list`, then start again or pick another `app` name |
+| `name_taken` | An app that other arguments started runs by this name, and the call gave no `app` | Give the new one an `app` name, or `app_stop` the old one |
 | `no_reply` | The app gave no answer in time. The request may still run | Do not send it again; `ui_scene` shows what it did |
 | `bad_token` | Wrong token on the wire | Read the token from the ready file again |
-| `io` | The connection broke, or a picture could not be saved | `app_list` to see the state; start the app again. When the words say a hold ran, do not send it again |
+| `io` | The connection broke, or a picture could not be saved, or a ready file could not be read | `app_list` to see the state; start the app again. When the words say a hold ran, do not send it again |
 
 Two refusals, word for word:
 
@@ -488,7 +488,7 @@ Tips:
 ## More
 
 - An app that follows the system's light or dark mode sees dark. Pass `"env": {"EGUI_HEADLESS_THEME": "light"}` to `app_start` to change that.
-- `app_log` reads stdout, stderr, and the app's own records: panics, links it opened, text it copied.
+- `app_log` reads stdout, stderr, and the app's own records: panics, links it opened, text it copied. It shows the last 40 lines of each; one stream with `"since": 0` reads from the start.
 - `ui_drag {"from": "w3f9ak2", "to": [400, 120], "frames_at": [0.25, 0.5]}` stops at those parts of the way, 8 at most, with the button down. The reply holds a diff for each stop, then one for the end.
 - `ui_resize` keeps to the smallest and largest window the app allows. The reply's first line says when the window took another size than the one you asked for.
 - `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
