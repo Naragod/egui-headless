@@ -111,11 +111,11 @@ impl Server {
             }
             last = Some(reply);
         }
-        if let Some(Request::WaitFor { .. }) = requests.last() {
-            last = self
-                .read_after(app.as_deref(), read.as_ref())
-                .await
-                .or(last);
+        if let Some(Request::WaitFor { text, .. }) = requests.last()
+            && let Some(changes) = self.read_after(app.as_deref(), read.as_ref()).await
+        {
+            said.push(format!("step {total} found \"{text}\""));
+            last = Some(changes);
         }
         last.map(|reply| reply_result(with_lines_ahead(reply, &said)))
             .unwrap_or_else(|| text_result("no steps"))
