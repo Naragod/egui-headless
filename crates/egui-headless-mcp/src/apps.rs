@@ -199,6 +199,29 @@ impl App {
     }
 
     /// Sends one request, keeping the blocked mark in step with the reply.
+    /// One request, with the app's state checked first so a building or dead app says so
+    /// instead of timing out.
+    pub async fn send(&self, request: &Request) -> Result<Reply, Fail> {
+        match self.state() {
+            State::Ready | State::Blocked => {
+                // A start that said "building" never read the surface.
+                if !self.on_surface.load(Ordering::Relaxed) {
+                    read_info(self).await?;
+                }
+                self.call(request).await
+            }
+            State::Building => Err(Fail::new(
+                "building",
+                format!(
+                    "{} is still building; call app_start again with the same arguments to wait\n{}",
+                    self.name,
+                    self.tail()
+                ),
+            )),
+            State::Exited(_) | State::Panicked(_) => Err(end_and_fail(self).await),
+        }
+    }
+
     async fn call(&self, request: &Request) -> Result<Reply, Fail> {
         let ready = self
             .ready()
@@ -426,6 +449,21 @@ impl Apps {
         }
     }
 
+    /// Refuses an attach that takes the name of an app this server started and is that same
+    /// app: taking the name would end it.
+    fn not_itself(&self, name: &str, ready: &Ready) -> Result<(), Fail> {
+        let itself = self
+            .pick(Some(name))
+            .is_ok_and(|a| a.launch.is_some() && a.ready().is_some_and(|r| r.pid == ready.pid));
+        match itself {
+            true => Err(Fail::new(
+                "refused",
+                format!("{name} is that app already, and this server started it; call it as it is"),
+            )),
+            false => Ok(()),
+        }
+    }
+
     /// Starts an app, or keeps waiting on one that is building with the same spec. Starting a
     /// name that runs already restarts it.
     pub async fn start(
@@ -460,11 +498,9 @@ impl Apps {
     pub async fn attach(&self, name: Option<String>, ready_file: PathBuf) -> Result<String, Fail> {
         let ready = read_ready(&ready_file)?;
         check_ready(&ready).map_err(|why| Fail::new("refused", why))?;
-        let _naming = self.naming.lock().await;
-        if name.is_none() {
-            self.taken(&ready.app, None)?;
-        }
+        let derived = name.is_none();
         let name = name.unwrap_or_else(|| ready.app.clone());
+        self.not_itself(&name, &ready)?;
         let app = App::new(name, None, ready_file, Link::Ready(ready));
         if !app.alive() {
             return Err(Fail::new(
@@ -474,6 +510,10 @@ impl Apps {
         }
         // It answers before it takes the name, as taking the name ends the app that has it.
         let text = ready_text(&app).await?;
+        let _naming = self.naming.lock().await;
+        if derived {
+            self.taken(&app.name, None)?;
+        }
         self.put(Arc::new(app)).await;
         Ok(text)
     }
@@ -517,28 +557,8 @@ impl Apps {
             .join("\n")
     }
 
-    /// One request to an app, with the app's state checked first so a building or dead app
-    /// says so instead of timing out.
     pub async fn call(&self, name: Option<&str>, request: &Request) -> Result<Reply, Fail> {
-        let app = self.pick(name)?;
-        match app.state() {
-            State::Ready | State::Blocked => {
-                // A start that said "building" never read the surface.
-                if !app.on_surface.load(Ordering::Relaxed) {
-                    read_info(&app).await?;
-                }
-                app.call(request).await
-            }
-            State::Building => Err(Fail::new(
-                "building",
-                format!(
-                    "{} is still building; call app_start again with the same arguments to wait\n{}",
-                    app.name,
-                    app.tail()
-                ),
-            )),
-            State::Exited(_) | State::Panicked(_) => Err(end_and_fail(&app).await),
-        }
+        self.pick(name)?.send(request).await
     }
 
     /// stdout, stderr, and the app's own records.
