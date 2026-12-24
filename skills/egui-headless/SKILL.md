@@ -23,6 +23,7 @@ The `egui-headless` MCP tools run the app with no window. The screen comes back 
 Each call is a turn, and each turn reads the whole talk again. Fewer calls save more than shorter replies.
 
 - Put steps that go together in one `ui_batch`: a Tab walk, fill and submit, open then check then close. Steps before the last read nothing; one reply comes back. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- A batch that fails says `steps 1 to 2 ran; step 4 did not`, then what those steps changed. Do not send them again; go on from the one that failed.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`. A whole scene is about 900 tokens on a small app and 3,900 on a busy page.
 - `most of the page changed: 4 new, 89 gone` is a summary: the diff would have run longer than the scene. It keeps focus, the first new rows, and every new flag. Read the part you need next.
 - Grade a page of hovers with one `ui_hover_many`, not a `ui_hover` each.
@@ -50,6 +51,8 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - `(faded)` words were faded by a hover on purpose; they skip the contrast check.
 - `(hidden)` rows are scrolled out. Scroll first: `ui_scroll {"ref": "...", "dy": -300}`. A click on a hidden, covered, or disabled ref is refused.
 - After `ui_press_key`, the `focus` line names the widget the next key reaches.
+- `no changes: the click was sent to ...` means the act landed and nothing came of it. A color or a chart line can still change with no row to show it: picture the region.
+- A ref from an earlier run works once the app restarts, with a `note:` on what it names now. One of several alike is refused until you read the screen.
 - New words make a new ref. After a change, take refs from the diff, not from memory.
 - A batch: `{"steps": [{"tool": "ui_type_text", "ref": "...", "text": "Milk"}, {"tool": "ui_press_key", "key": "Enter"}]}`. `app` and `observe` go on the batch, not a step.
 
