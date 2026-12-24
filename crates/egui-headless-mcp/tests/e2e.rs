@@ -1431,6 +1431,35 @@ fn a_finger_drives_the_demo_app_on_a_phone() {
     ok(mcp.call("app_stop", json!({})));
 }
 
+/// The demo's planted keyboard fault: a button at the foot of the screen, lost once the
+/// keyboard is up, and the same page made to clear it.
+#[test]
+#[ignore = "needs the demo app and a GPU adapter"]
+fn a_phones_keyboard_covers_the_demos_note_sheet() {
+    let mut mcp = Mcp::start();
+    ok(mcp.call("app_start", demo_start(json!({"surface": "phone"}))));
+    let mut typing_on = |safe: bool| {
+        ok(mcp.call(
+            "app_command",
+            json!({"name": "sheet", "args": {"safe": safe}}),
+        ));
+        let note = ref_of(&ok(mcp.call("ui_scene", json!({}))), r#"textinput "Note""#);
+        ok(mcp.call("ui_tap", json!({"ref": note, "observe": "none"})));
+        ok(mcp.call("ui_scene", json!({})))
+    };
+    let planted = typing_on(false);
+    let flag = planted.lines().find(|l| l.contains("UNDER_BARS"));
+    let flag = flag.unwrap_or_else(|| panic!("no flag in {planted}"));
+    assert!(flag.contains("keyboard covers 1 control"), "{flag}");
+    assert!(flag.contains("Save note"), "{flag}");
+
+    let safe = typing_on(true);
+    assert!(safe.contains("keyboard from y438"), "{safe}");
+    assert!(safe.contains(r#"button "Save note""#), "{safe}");
+    assert!(!safe.contains("UNDER_BARS"), "{safe}");
+    ok(mcp.call("app_stop", json!({})));
+}
+
 /// The design reads against the real demo: tooltips, a hover card, a hover wall, a hover fade,
 /// full words, edges, a row that is one button, region pictures, and the header's pixels:
 /// `cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
