@@ -80,17 +80,27 @@ impl Server {
 
     /// Sends requests in order and stops at the first failure, naming its step. What the steps
     /// before it said goes ahead of the last step's reply, or after a failure's words. `read`
-    /// shows what the steps changed when the last one that ran did not.
+    /// shows what the steps changed when the last one that ran did not. No step goes out once
+    /// the client has cancelled the call.
     async fn send_batch(
         &self,
         app: Option<String>,
         requests: Vec<Request>,
         read: Option<Request>,
+        cancelled: impl Fn() -> bool,
     ) -> CallToolResult {
+        // The default app can change on the way, and every step goes to the same one.
+        let app = match self.apps.pick(app.as_deref()) {
+            Ok(app) => Some(app.name.clone()),
+            Err(fail) => return fail_result(fail),
+        };
         let total = requests.len();
         let mut last = None;
         let mut said = Vec::new();
         for (i, request) in requests.iter().enumerate() {
+            if cancelled() {
+                return text_result("cancelled");
+            }
             let sent = self.apps.call(app.as_deref(), request).await;
             let reply = match sent {
                 Ok(reply) if reply.ok => reply,
@@ -308,11 +318,18 @@ impl Server {
     #[tool(
         description = "Run act steps in one call for one diff at the end; stops at the first error. app and observe go on the batch. Example: {\"steps\": [{\"tool\": \"ui_type_text\", \"ref\": \"w3f9ak2\", \"text\": \"Milk\"}, {\"tool\": \"ui_press_key\", \"key\": \"Enter\"}]}"
     )]
-    async fn ui_batch(&self, Parameters(a): Parameters<BatchArgs>) -> CallToolResult {
+    async fn ui_batch(
+        &self,
+        Parameters(a): Parameters<BatchArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         let app = a.pick.app.clone();
         let read = batch_read(&a);
         match batch_requests(a) {
-            Ok(requests) => self.send_batch(app, requests, read).await,
+            Ok(requests) => {
+                let cancelled = || context.ct.is_cancelled();
+                self.send_batch(app, requests, read, cancelled).await
+            }
             Err(e) => fail_result(e.into()),
         }
     }
