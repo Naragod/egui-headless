@@ -124,6 +124,11 @@ pub(crate) fn waits_on_keyboard(s: &Scene, w: &Widget) -> bool {
     !w.covered && (w.under == Some(CoverKind::Keyboard) || keyboard(s).is_some_and(cut))
 }
 
+/// The part of `window` that no cover takes.
+pub(crate) fn free_part(covers: &[Cover], window: Rect) -> Rect {
+    covers.iter().fold(window, |free, c| c.free_of(free))
+}
+
 fn keyboard(s: &Scene) -> Option<&Cover> {
     s.covers.iter().find(|c| c.kind == CoverKind::Keyboard)
 }

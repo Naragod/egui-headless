@@ -24,7 +24,7 @@ pub use capture::{
     FrameCapture, GlyphCheck, paint_layers, scroll_areas, track_layers, widget_rects,
 };
 pub use cover::{Cover, CoverKind, keyboard_moved};
-pub(crate) use cover::{blocker, over, waits_on_keyboard};
+pub(crate) use cover::{blocker, free_part, over, waits_on_keyboard};
 pub use diff::{diff, hover_card, key_diff, reads_differ, rows_differ};
 pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};

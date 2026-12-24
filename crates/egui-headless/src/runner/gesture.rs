@@ -110,7 +110,8 @@ impl<A: eframe::App> Runner<A> {
         Ok(())
     }
 
-    /// Two fingers around the target's middle, as far apart as the box under them allows.
+    /// Two fingers around the target's middle, as far apart as the box under them allows, and
+    /// clear of what the device lays over the app.
     pub(super) fn pinch(
         &mut self,
         id: u64,
@@ -124,7 +125,12 @@ impl<A: eframe::App> Runner<A> {
             Target::Ref(r) => self.resolve(id, r)?.shown,
             Target::Point(_) => self.window(),
         };
-        let reach = finger::pinch_reach(center, on, self.window(), scale)
+        // A center under a guessed cover has no free part around it.
+        let free = Some(scene::free_part(&self.latest.covers, self.window()));
+        let room = free
+            .filter(|free| free.contains(center))
+            .unwrap_or(self.window());
+        let reach = finger::pinch_reach(center, on.intersect(room), room, scale)
             .map_err(|e| bad_request(id, e))?;
         self.land(finger::pinch_at(center, reach.0)[0]);
         Ok(self.act(id, finger::pinch(center, reach), observe, max_ms))
