@@ -319,7 +319,7 @@ fn widget_changes<'a>(before: &Scene, after: &'a Scene) -> Changes<'a> {
             c.changed += 1;
             continue;
         }
-        if (o.rect.min - w.rect.min).length() > 0.5 {
+        if (o.rect.min - w.rect.min).length() > 0.5 && offset(o, w) != (0, 0) {
             moved.push((o, w));
         }
     }
@@ -575,6 +575,11 @@ fn inside(w: &Widget, root: &Widget) -> bool {
     std::ptr::eq(w, root) || named_box || root.rect.expand(1.0).contains_rect(w.rect)
 }
 
+/// A place in whole points, as `{:.0}` rounds it, with no minus on a zero.
+fn whole(v: f32) -> f32 {
+    v.round_ties_even() + 0.0
+}
+
 /// Shown widgets carry a ref when they act; text reads by its words alone.
 fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
     let id = match (w.clickable, w.role.as_str()) {
@@ -586,13 +591,13 @@ fn cell(w: &Widget, mark_hidden: bool, full: bool) -> String {
         _ => String::new(),
     };
     format!(
-        "{id}{}{size} \"{}\"{}{} @{:.0}-{:.0}{}",
+        "{id}{}{size} \"{}\"{}{} @{}-{}{}",
         w.role,
         words_in(shown_words(w), full),
         value_in(w, full),
         state_part(w, mark_hidden),
-        w.rect.min.x,
-        w.rect.max.x,
+        whole(w.rect.min.x),
+        whole(w.rect.max.x),
         parts_in(w, full)
     )
 }
@@ -714,7 +719,7 @@ fn top_of(g: &[&Widget]) -> f32 {
 
 fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool, full: bool) -> String {
     let cells: Vec<String> = g.iter().map(|w| cell(w, mark_hidden(w), full)).collect();
-    format!("y{:.0}{CELL_GAP}{}", top_of(g), cells.join(CELL_GAP))
+    format!("y{}{CELL_GAP}{}", whole(top_of(g)), cells.join(CELL_GAP))
 }
 
 fn rows(ws: &[&Widget], full: bool) -> String {
@@ -894,7 +899,8 @@ fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
 
 /// Where a box sits, as a scene row names it: its top, then its left and right edges.
 pub(super) fn place(r: Rect) -> String {
-    format!("y{:.0} @{:.0}-{:.0}", r.min.y, r.min.x, r.max.x)
+    let [y, left, right] = [r.min.y, r.min.x, r.max.x].map(whole);
+    format!("y{y} @{left}-{right}")
 }
 
 /// A widget's role, words, and place, to tell a ref's widget without a read.
@@ -937,14 +943,16 @@ fn was(o: &Widget) -> String {
 }
 
 /// A scroll moves every row by one offset; say so once rather than once a row.
+/// How far a widget moved, in whole points.
+fn offset(from: &Widget, to: &Widget) -> (i32, i32) {
+    let by = to.rect.min - from.rect.min;
+    (by.x.round() as i32, by.y.round() as i32)
+}
+
 fn moved_lines(moved: &[(&Widget, &Widget)]) -> Vec<String> {
     let mut by_offset: HashMap<(i32, i32), Vec<&Widget>> = HashMap::new();
     for (o, w) in moved {
-        let d = w.rect.min - o.rect.min;
-        by_offset
-            .entry((d.x.round() as i32, d.y.round() as i32))
-            .or_default()
-            .push(w);
+        by_offset.entry(offset(o, w)).or_default().push(w);
     }
     let mut groups: Vec<((i32, i32), Vec<&Widget>)> = by_offset.into_iter().collect();
     groups.sort_by_key(|(d, ws)| (std::cmp::Reverse(ws.len()), *d));
