@@ -150,6 +150,8 @@ A widget under an id the app chose, like a picker made with `ComboBox::from_id_s
 
 A control's ref takes in its row's words when they sit in its own row, like the `horizontal` it shares with them, or before it. Words after it in another part of the page, like the page beside a side list, never do, so a pick keeps its ref when it turns on.
 
+A ref mostly comes out the same when the app restarts, so one from an earlier run still works. Its first use says what it names now: `note: this run had not shown wbmdcxp yet; here it is textinput "New task" y33 @69-309`. Check those words. Widgets that read alike, with no row words or app id to tell them apart, get their refs by order, and in a new run the order may differ. An old ref to one of those is refused until a reply in this run shows it.
+
 A widget that draws nothing you can see, like a button faded out or drawn wholly transparent until its row is hovered, is left out of the rows, with a note that counts them. `ui_find` lists it as `unpainted`. Hover its row, and the diff shows it come. A box laid over a row only to take its clicks draws nothing too. When it lies over a control, `COVERED` says so, and a click on that control's ref is refused, since the box would take it.
 
 A label set to take clicks, with `Label::sense(Sense::click())`, gets a ref like any control. Marks that draw nothing, like a zero-width space, are left out of the words.
@@ -200,10 +202,26 @@ flags:
 | `(was 60x20)` | A widget that only changed size: its old width and height |
 | `cursor PointingHand (was Default)` | The pointer's look changed |
 | `focus wbmdcxp textinput "New task" (was none)` | Keyboard focus moved; `focus none` when it left every widget. After `ui_press_key` the line always shows, even when focus held; with `observe: "none"` it ends the status line |
+| `copied "Milk"`, `link "https://..."` | The app copied text or opened a link since the last whole read |
 | `seen since last read:` | Words that showed and went between two reads, like a toast. At most 20, then `(+140 more)`; none when most of the page changed |
 | `! new` | A flag this step caused |
 
 A diff covers everything since your last read: a diff, a `ui_scene` whole or in part, `ui_find`, `ui_wait_for`, or `ui_edges`. The diff's first line names it: `since 2`. A part of the screen you did not read, like rows outside a `region`, may have changed before that read; the next diff leaves those changes out. A step with `observe: "none"` reads nothing, so it leaves the start in place, and the next diff shows its change too. The `seen since last read` words wait for the next whole `ui_scene` or diff: a part of the scene prints none of them, so its header stays short; it still names focus.
+
+### When an act changes nothing
+
+The reply says so, and where the act went:
+
+```
+no changes: the click was sent at 600,470, and no control took it; it changed no row or state
+```
+
+- A ref is named with its words: `the tap was sent to wkrwas4 button "Help"`.
+- A click or tap at a point names the control that took it, or says none did. Text sent to a point with no field says `no field has focus`.
+- When earlier steps changed something and this one did not, their rows come first, then `the click was sent to ...; it changed no row or state`.
+- `no changes since your last read, though the screen changed in between` means the act did something and it went back, like a toggle pressed twice.
+- `no changes on screen, but the app sent a window or clipboard command` means the work left the window. Read `app_log`.
+- Rows hold words, states, and places. A new color or a moved chart line changes no row. Take a `ui_screenshot` of the region to see those.
 
 ### When most of the page changed
 
@@ -222,6 +240,21 @@ For the rows, read ui_scene; narrow it with root or region, or use ui_find.
 The summary keeps the counts, the cursor, focus, and seen lines, the first three rows that came or changed, and every `! new` flag. The next diff runs from this read. For the rest, read the part you need with `ui_find` or `region`, or the whole `ui_scene`.
 
 A diff of 1,000 characters or less, or one shorter than the whole scene, always comes back in full. On the demo, the summary cut four page swaps from about 22,000 characters to about 5,500.
+
+### When a step of a batch fails
+
+A `ui_batch` stops there. The reply starts with the error. Then it says which steps ran, and what they changed:
+
+```
+ref_gone: step 3 of 4: wdkeset was button "Delete" and now names nothing. Refs with the same words: wa3fjmx. Read the scene again.
+steps 1 to 2 ran; step 4 did not
+step 2 focus none
+scene 7 since 4 · settled
++ wm6eseu label "1 open" y57 @8-48
+...
+```
+
+Do not send the steps that ran again. Go on from the one that failed. `Next: ui_scene` on the second line means no changes were read, so read them. A batch with a wrong argument runs no step, and says so.
 
 ## Flags
 
@@ -387,7 +420,7 @@ Every failed call starts with a kind, then words. The words say what happened an
 
 | Kind | Means | What to do |
 |---|---|---|
-| `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...` | Fix the argument |
+| `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...`. In a batch, no step ran | Fix the argument |
 | `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
 | `ref_gone` | The ref named something that changed or left. The words list refs with the same words | Read the scene again, or use a listed ref |
 | `ui_blocked` | The app's own code held its UI thread for 2 s, like a file dialog or a long task | `running`: it will finish; do not send it again. `dropped`: it never ran; send it again after a read answers |
@@ -440,7 +473,7 @@ The demo numbers are characters over 4, an estimate.
 
 Tips:
 
-- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply still shows what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
 - Grade many hovers with one `ui_hover_many`, not a `ui_hover` each.
 - Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
@@ -456,7 +489,7 @@ Tips:
 - `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
 - `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
 - Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.
-- `app_start` waits up to `wait_s` seconds (default 60). A first `cargo run` can take longer; then it returns `building`.
+- `app_start` waits up to `wait_s` seconds (default 45). A first `cargo run` can take longer; then it returns `building`.
 - `ui_find` ignores case, reads any run of spaces or line breaks as one space, and skips marks that draw nothing.
 - Links the app opens go to the log. Your browser stays shut.
 - When the app stops, its `main` returns as it would after a window closes. eframe's `save` and `on_exit` do not run.
@@ -547,4 +580,4 @@ Connect to `addr` over TCP. Send one JSON line per request, with the token, an `
 → {"token": "c767…", "id": 6, "op": "command", "name": "seed", "args": {"n": 3}}
 ```
 
-The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
+The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `changes`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
