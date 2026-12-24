@@ -14,7 +14,8 @@ pub(crate) struct Sent {
 
 /// What came of an act.
 pub(crate) struct Outcome {
-    /// Some frame since the act was asked for drew a widget unlike the frame before.
+    /// Some frame since the act was asked for read unlike the one before it, or the last one
+    /// reads unlike the first.
     pub changed: bool,
     /// The app copied a picture, opened a link, or sent its window a command.
     pub outside: bool,
