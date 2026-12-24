@@ -91,12 +91,28 @@ fn fake_app_main() {
         std::thread::spawn(move || {
             let mut writer = stream.try_clone().expect("clone");
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                let reply = answer(serde_json::from_str(&line).expect("envelope"));
+                let envelope: Envelope = serde_json::from_str(&line).expect("envelope");
+                if clicks(&envelope.request, "wcrash") {
+                    crash(&writer);
+                }
+                let reply = answer(envelope);
                 writeln!(writer, "{}", serde_json::to_string(&reply).expect("json"))
                     .expect("write");
             }
         });
     }
+}
+
+fn clicks(request: &Request, what: &str) -> bool {
+    matches!(request, Request::Click { target: Target::Ref(r), .. } if r == what)
+}
+
+/// Ends the app as a panic does, with its socket closed a moment before the process ends.
+fn crash(stream: &std::net::TcpStream) -> ! {
+    eprintln!("thread 'main' panicked at src/main.rs:1:1:\nclick boom");
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    std::thread::sleep(Duration::from_millis(200));
+    std::process::exit(101);
 }
 
 fn answer(env: Envelope) -> Reply {
@@ -136,6 +152,14 @@ fn answer(env: Envelope) -> Reply {
             ErrorKind::UiBlocked,
             "the app's own code has held its UI thread for 2.0 s. This request was dropped before it ran.",
         ),
+        request if clicks(request, "wsay") => {
+            eprintln!("clicked wsay");
+            Reply::ok(id, "ok")
+        }
+        Request::WaitFor { text, .. } if text == "slow" => {
+            std::thread::sleep(Duration::from_secs(1));
+            Reply::ok(id, "found")
+        }
         Request::Changes { .. } if std::env::var("FAKE_OLD").is_ok() => {
             Reply::err(id, ErrorKind::BadRequest, "not a request: changes")
         }
@@ -591,6 +615,11 @@ fn drives_the_fake_app_through_the_tools() {
         );
     }
 
+    let records = |mcp: &mut Mcp, args: Value| text(&mcp.call("app_log", args));
+    let first = records(&mut mcp, json!({"stream": "app"}));
+    assert_eq!(first, "app records (next 1):\n0 panic: worker panicked");
+    let later = records(&mut mcp, json!({"stream": "app", "since": 1}));
+    assert_eq!(later, "app records (next 2):\n1 panic: worker panicked");
     let log = text(&mcp.call("app_log", json!({})));
     assert!(
         log.contains("fake app listening on 127.0.0.1:")
@@ -664,6 +693,14 @@ fn a_stopped_app_reads_stopped_despite_an_old_panic_line() {
 }
 
 #[test]
+fn an_app_that_panics_in_a_call_shows_the_panic_though_its_socket_closed_first() {
+    let mut mcp = Mcp::with_fake_app();
+    let crashed = mcp.call("ui_click", json!({"ref": "wcrash"}));
+    let body = assert_fails(&crashed, "panicked: fake panicked");
+    assert!(body.contains("click boom"), "{body}");
+}
+
+#[test]
 fn a_wrong_token_comes_back_as_bad_token() {
     let mut mcp = Mcp::start();
     assert_fails(
@@ -681,6 +718,65 @@ fn refuses_an_app_on_another_wire_version() {
         is_error(&result) && body.contains("refused: the app speaks wire version 99"),
         "{body}"
     );
+}
+
+#[test]
+fn an_app_on_another_wire_version_is_stopped_when_its_build_outlasts_the_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+    start_late(
+        &mut mcp,
+        fake(json!({"FAKE_VERSION": "99", "FAKE_PIDS": pids_file.display().to_string()})),
+    );
+    let body = assert_fails(&mcp.call("ui_scene", json!({})), "exited: fake exited");
+    assert!(body.contains("wire version 99"), "{body}");
+    assert_gone(read_pids(&pids_file), "a refused wire version");
+}
+
+#[test]
+fn a_start_or_attach_that_fails_says_why() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ready_file = dir.path().join("ready.json");
+    std::fs::write(&ready_file, "not json").expect("write");
+    let mut mcp = Mcp::start();
+    assert_fails(
+        &mcp.call("app_attach", json!({"ready_file": ready_file})),
+        "bad_ready:",
+    );
+    assert_fails(
+        &mcp.call("app_start", json!({"command": "/no/such/program"})),
+        "spawn_failed:",
+    );
+}
+
+#[test]
+fn starting_a_running_apps_name_restarts_it() {
+    let mut mcp = Mcp::start();
+    let first = ready_pid(&mcp.call("app_start", fake(json!({}))));
+    let second = ready_pid(&mcp.call("app_start", fake(json!({}))));
+    assert_ne!(first, second);
+    assert_pid_gone(first, "a restart");
+    assert!(pid_alive(second));
+}
+
+#[test]
+fn a_failed_attach_leaves_the_app_with_its_name_running() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ready_file = dir.path().join("ready.json");
+    // Our own pid is alive, and nothing listens on port 1.
+    let dead = Ready {
+        egui_headless: PROTOCOL_VERSION,
+        addr: "127.0.0.1:1".into(),
+        token: TOKEN.into(),
+        pid: std::process::id(),
+        app: "fake".into(),
+    };
+    std::fs::write(&ready_file, serde_json::to_string(&dead).expect("json")).expect("write");
+    let mut mcp = Mcp::with_fake_app();
+    let attach = json!({"app": "fake", "ready_file": ready_file});
+    assert_fails(&mcp.call("app_attach", attach), "io:");
+    ok(mcp.call("ui_find", json!({"text": "x"})));
 }
 
 #[test]
@@ -738,20 +834,25 @@ fn an_app_that_takes_no_surface_is_refused_and_stopped() {
 #[test]
 fn an_app_that_takes_no_surface_is_refused_when_its_build_outlasts_the_start() {
     let mut mcp = Mcp::start();
-    let mut args = fake(json!({"FAKE_OLD": "1", "FAKE_DELAY_MS": "500"}));
+    let mut args = fake(json!({"FAKE_OLD": "1"}));
     args["surface"] = json!("phone");
-    args["wait_s"] = json!(0);
-    let first = text(&mcp.call("app_start", args));
-    assert!(first.starts_with("building: fake"), "{first}");
-    let end = Instant::now() + Duration::from_secs(20);
-    while text(&mcp.call("app_list", json!({}))).contains("fake  building") {
-        assert!(Instant::now() < end, "the fake app never got ready");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    start_late(&mut mcp, args);
     assert_fails(
         &mcp.call("ui_scene", json!({})),
         "refused: fake did not take surface phone",
     );
+}
+
+/// Starts the fake app so the start returns "building", then waits until it has built.
+fn start_late(mcp: &mut Mcp, mut args: Value) {
+    args["env"]["FAKE_DELAY_MS"] = json!("500");
+    args["wait_s"] = json!(0);
+    let first = text(&mcp.call("app_start", args));
+    assert!(first.starts_with("building: fake"), "{first}");
+    let built = poll_until(Duration::from_secs(20), || {
+        !text(&mcp.call("app_list", json!({}))).contains("fake  building")
+    });
+    assert!(built, "the fake app never got ready");
 }
 
 #[test]
@@ -835,6 +936,58 @@ fn a_failed_batch_says_which_steps_ran_and_what_they_changed() {
         bad.starts_with("bad_args: step 2:") && bad.ends_with("; no step ran"),
         "{bad}"
     );
+}
+
+/// The two steps of a batch that waits a second, then has the app say so on stderr.
+fn wait_then_say() -> Value {
+    json!({"steps": [{"tool": "ui_wait_for", "text": "slow"}, click("wsay")]})
+}
+
+fn named(name: &str) -> Value {
+    let mut args = fake(json!({}));
+    args["app"] = json!(name);
+    args
+}
+
+#[test]
+fn a_batch_stays_on_one_app_when_another_starts() {
+    let mut mcp = Mcp::start();
+    ok(mcp.call("app_start", named("one")));
+    let [ran, started] = mcp.requests([
+        (
+            "tools/call",
+            json!({"name": "ui_batch", "arguments": wait_then_say()}),
+        ),
+        (
+            "tools/call",
+            json!({"name": "app_start", "arguments": named("two")}),
+        ),
+    ]);
+    ok(ran);
+    ok(started);
+    let log = |mcp: &mut Mcp, app: &str| {
+        text(&mcp.call("app_log", json!({"app": app, "stream": "stderr"})))
+    };
+    assert!(log(&mut mcp, "one").contains("clicked wsay"));
+    assert!(!log(&mut mcp, "two").contains("clicked wsay"));
+}
+
+#[test]
+fn a_cancelled_batch_sends_no_more_steps() {
+    let mut mcp = Mcp::with_fake_app();
+    mcp.next_id += 1;
+    let id = mcp.next_id;
+    let params = json!({"name": "ui_batch", "arguments": wait_then_say()});
+    mcp.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}));
+    std::thread::sleep(Duration::from_millis(300));
+    mcp.send(
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}),
+    );
+    // This waits its turn behind the batch's first step, and a second step would run by then.
+    ok(mcp.call("ui_find", json!({"text": "x"})));
+    std::thread::sleep(Duration::from_millis(300));
+    let log = text(&mcp.call("app_log", json!({"stream": "stderr"})));
+    assert!(!log.contains("clicked wsay"), "{log}");
 }
 
 #[test]
@@ -942,12 +1095,8 @@ fn a_derived_name_never_replaces_another_running_app() {
 #[test]
 fn the_default_app_is_the_last_one_running() {
     let mut mcp = Mcp::start();
-    let mut one = fake(json!({}));
-    one["app"] = json!("one");
-    let mut two = fake(json!({}));
-    two["app"] = json!("two");
-    mcp.call("app_start", one);
-    mcp.call("app_start", two);
+    mcp.call("app_start", named("one"));
+    mcp.call("app_start", named("two"));
     mcp.call("app_stop", json!({"app": "two"}));
     let list = text(&mcp.call("app_list", json!({})));
     assert!(list.contains("* one  ready"), "{list}");
@@ -1213,7 +1362,7 @@ fn drives_the_demo_app() {
     );
 
     let log = ok(mcp.call("app_log", json!({"stream": "app"})));
-    assert!(log.contains("app records:"), "{log}");
+    assert!(log.contains("app records (next "), "{log}");
     assert!(ok(mcp.call("app_stop", json!({}))).starts_with("stopped demo"));
 }
 
