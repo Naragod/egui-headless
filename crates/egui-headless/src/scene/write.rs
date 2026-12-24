@@ -166,7 +166,7 @@ fn diff_with(before: &Scene, after: &Scene, always_focus: bool) -> String {
     }
 }
 
-/// The cursor, focus, and seen words lines of a diff.
+/// The cursor, copied text, opened link, focus, and seen words lines of a diff.
 fn diff_notes(before: &Scene, after: &Scene, always_focus: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if before.header.cursor != after.header.cursor {
@@ -176,6 +176,7 @@ fn diff_notes(before: &Scene, after: &Scene, always_focus: bool) -> Vec<String> 
             cursor_name(&before.header.cursor)
         ));
     }
+    notes.extend(taken_out(&after.header));
     let (was, now) = (focus_words(before), focus_words(after));
     match (was == now, always_focus) {
         (false, _) => notes.push(format!("focus {now} (was {was})")),
@@ -189,6 +190,19 @@ fn diff_notes(before: &Scene, after: &Scene, always_focus: bool) -> Vec<String> 
         ));
     }
     notes
+}
+
+/// What left the app since the last whole read: text it copied and a link it opened.
+fn taken_out(h: &super::Header) -> impl Iterator<Item = String> + use<> {
+    let copied = h
+        .copied
+        .as_ref()
+        .map(|c| format!("copied \"{}\"", words(c)));
+    let link = h
+        .opened_link
+        .as_ref()
+        .map(|l| format!("link \"{}\"", words(l)));
+    copied.into_iter().chain(link)
 }
 
 fn lines_text(widget_lines: &[String], notes: &[String]) -> String {
@@ -377,12 +391,7 @@ pub(super) fn header(s: &Scene, seen: bool) -> String {
     if let Some(c) = &h.cursor {
         parts.push(format!("cursor {c}"));
     }
-    if let Some(c) = &h.copied {
-        parts.push(format!("copied \"{}\"", words(c)));
-    }
-    if let Some(l) = &h.opened_link {
-        parts.push(format!("link \"{}\"", words(l)));
-    }
+    parts.extend(taken_out(h));
     if h.frame_ms > 0.0 {
         parts.push(format!("frame {:.1} ms", h.frame_ms));
     }
