@@ -6,6 +6,7 @@ mod find;
 mod flags;
 mod focus;
 mod formats;
+mod json;
 mod lists;
 mod names;
 mod paint;
