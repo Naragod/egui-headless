@@ -412,7 +412,7 @@ The next scene shows what it hides:
 ```
 scene 4 · phone · 360x780 pt (1080x2340 px) @3x · bars 27/48, app told · keyboard from y438 · settled · focus w5g68ij textinput "Note" · frame 0.8 ms
 ...
-y744 | whc8sxv:button "Save note"(under keyboard) @8-128
+y696 | whc8sxv:button "Save note"(under keyboard) @8-128
 flags:
 ! note UNDER_BARS keyboard covers 1 control: whc8sxv button "Save note". Press BrowserBack to close it, or scroll
 ```

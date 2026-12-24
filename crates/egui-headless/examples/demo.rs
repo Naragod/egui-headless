@@ -48,15 +48,13 @@ impl Sheet {
             });
             ui.label(format!("notes saved: {}", self.saved));
         });
-        // Planted fault: without `safe`, the button sits at the foot of the whole screen.
-        let page = match self.safe {
-            true => ui.ctx().content_rect(),
-            false => ui.ctx().viewport_rect(),
+        // Planted fault: without `safe`, the button clears a phone's button bar alone.
+        let foot = match self.safe {
+            true => ui.ctx().content_rect().left_bottom(),
+            false => ui.ctx().viewport_rect().left_bottom() - egui::vec2(0.0, 48.0),
         };
-        let place = egui::Rect::from_min_size(
-            page.left_bottom() + egui::vec2(8.0, -36.0),
-            egui::vec2(120.0, 28.0),
-        );
+        let place =
+            egui::Rect::from_min_size(foot + egui::vec2(8.0, -36.0), egui::vec2(120.0, 28.0));
         if ui.put(place, egui::Button::new("Save note")).clicked() {
             self.saved += 1;
         }
