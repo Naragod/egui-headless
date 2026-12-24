@@ -54,15 +54,15 @@ fn fake_app_main() {
     if let Some(ms) = env("FAKE_DELAY_MS").and_then(|v| v.parse().ok()) {
         std::thread::sleep(Duration::from_millis(ms));
     }
-    // A grandchild that ignores stdin, so only a process-group kill can end it. It is never
-    // waited on: it must outlive this process for the kill tests to mean anything.
-    #[allow(clippy::zombie_processes)]
-    let grandchild = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::null())
-        .spawn()
-        .expect("sleep");
     if let Some(file) = env("FAKE_PIDS") {
+        // A grandchild that ignores stdin, so only a process-group kill can end it. It is never
+        // waited on: it must outlive this process for the kill tests to mean anything.
+        #[allow(clippy::zombie_processes)]
+        let grandchild = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("sleep");
         std::fs::write(file, format!("{} {}", std::process::id(), grandchild.id())).expect("pids");
     }
     // A real app exits when stdin closes; FAKE_IGNORE_STDIN makes one that only a signal ends.
