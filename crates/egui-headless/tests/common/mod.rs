@@ -139,6 +139,11 @@ impl App {
         read(&self.dir.path().join(STDERR_FILE))
     }
 
+    pub fn write_stdin(&mut self, bytes: &[u8]) {
+        let stdin = self.stdin.as_mut().expect("an open stdin");
+        stdin.write_all(bytes).expect("written");
+    }
+
     pub fn close_stdin(&mut self) {
         self.stdin = None;
     }
