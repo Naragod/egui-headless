@@ -7,6 +7,7 @@ mod frame;
 mod gesture;
 mod picture;
 mod reads;
+mod render;
 mod reply;
 
 use crate::app::Command;

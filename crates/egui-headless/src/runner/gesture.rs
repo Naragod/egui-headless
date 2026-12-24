@@ -151,7 +151,10 @@ impl<A: eframe::App> Runner<A> {
         let settled = !self.repaint_soon();
         let (before, s) = self.hand_over(settled);
         let changed = scene::diff(before, &s);
-        let shown = path.map(|path| (path, self.last_output.clone()));
+        let shown = path.map(|path| {
+            let covers = self.latest.covers.clone();
+            (path, self.last_output.clone(), covers)
+        });
         self.holds_picture = shown.is_some();
         let lift = finger::up(finger::FIRST, at);
         self.queue.push_back(FrameInput::events(lift));
@@ -163,7 +166,7 @@ impl<A: eframe::App> Runner<A> {
         );
         let end = self.act(id, Vec::new(), observe, max_ms);
         let picture = shown
-            .map(|(path, output)| self.save_held(id, path, &output))
+            .map(|(path, output, covers)| self.save_held(id, path, &output, &covers))
             .transpose();
         self.holds_picture = false;
         let picture = picture?;
@@ -187,9 +190,10 @@ impl<A: eframe::App> Runner<A> {
         id: u64,
         path: String,
         output: &egui::FullOutput,
+        covers: &[scene::Cover],
     ) -> Result<Reply, Reply> {
         let saved = self
-            .picture(Some(output))
+            .picture(output, covers)
             .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))
             .and_then(|image| save_png(id, &image, path));
         saved.map_err(|mut failed| {

@@ -1,17 +1,23 @@
 //! Pictures of the last frame: drawn, cut, scaled, and saved or sent inline.
 
+use super::render::render;
 use super::reply::{bad_request, with_data};
 use super::{Runner, region_rect};
 use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Reply};
+use crate::scene::{Cover, CoverKind};
 use base64::Engine as _;
 use egui::Rect;
-use egui_kittest::TestRenderer as _;
 use serde_json::json;
 
 /// The largest texture side when the renderer cannot say, as WebGPU guarantees.
 const MIN_TEXTURE_SIDE: u32 = 8192;
 /// The most a picture's pixels may be scaled up.
 const MAX_SCALE: f32 = 4.0;
+/// The keyboard's flat gray.
+const KEYBOARD: [f32; 4] = [96.0, 96.0, 96.0, 255.0];
+/// The bars' gray, and how much of it lies over the page: enough to see on black and on white.
+const BAR: [f32; 4] = [128.0, 128.0, 128.0, 255.0];
+const BAR_SHARE: f32 = 0.45;
 
 impl<A: eframe::App> Runner<A> {
     /// A picture of the settled screen, or of the part `region` names, its pixels scaled by
@@ -32,7 +38,7 @@ impl<A: eframe::App> Runner<A> {
         let settled = self.settle(DEFAULT_MAX_MS);
         self.picture_fits().map_err(|e| bad_request(id, e))?;
         let image = self
-            .picture(None)
+            .picture(&self.last_output, &self.latest.covers)
             .map_err(|e| Reply::err(id, ErrorKind::Io, format!("render failed: {e}")))?;
         let image = match part {
             Some([x, y, w, h]) => image::imageops::crop_imm(&image, x, y, w, h).to_image(),
@@ -57,7 +63,7 @@ impl<A: eframe::App> Runner<A> {
 
     /// Whether the renderer can make a picture of the window at its scale.
     pub(super) fn picture_fits(&self) -> Result<(), String> {
-        let px = (self.ctx.content_rect().size() * self.ctx.pixels_per_point()).round();
+        let px = (self.ctx.viewport_rect().size() * self.ctx.pixels_per_point()).round();
         let most = self.max_texture_side();
         let fits = |side: f32| (1.0..=most as f32).contains(&side);
         if !fits(px.x) || !fits(px.y) {
@@ -69,19 +75,17 @@ impl<A: eframe::App> Runner<A> {
         Ok(())
     }
 
-    /// The last frame as a window shows it, or an earlier one's `output`.
+    /// A frame's `output` as the screen shows it, with what the device laid over it then.
     pub(super) fn picture(
-        &mut self,
-        output: Option<&egui::FullOutput>,
+        &self,
+        output: &egui::FullOutput,
+        covers: &[Cover],
     ) -> Result<image::RgbaImage, String> {
-        let image = self
-            .renderer
-            .render(&self.ctx, output.unwrap_or(&self.last_output))
-            .map_err(|e| e.to_string())?;
-        Ok(over(
-            image,
-            self.app.clear_color(&self.ctx.global_style().visuals),
-        ))
+        let state = self.frame.wgpu_render_state().ok_or("no renderer")?;
+        let clear = self.app.clear_color(&self.ctx.global_style().visuals);
+        let mut image = over(render(state, &self.ctx, output)?, clear);
+        lay_covers(&mut image, covers, self.ctx.pixels_per_point());
+        Ok(image)
     }
 }
 
@@ -215,6 +219,26 @@ fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
     image
 }
 
+/// Lays each cover over the picture: the keyboard flat, the bars see-through.
+fn lay_covers(image: &mut image::RgbaImage, covers: &[Cover], ppp: f32) {
+    let (width, height) = image.dimensions();
+    let edge = |v: f32, most: u32| ((v * ppp).round().max(0.0) as u32).min(most);
+    for cover in covers {
+        let (gray, share) = match cover.kind {
+            CoverKind::Keyboard => (KEYBOARD, 1.0),
+            CoverKind::StatusBar | CoverKind::ButtonBar => (BAR, BAR_SHARE),
+        };
+        let r = cover.rect;
+        for y in edge(r.min.y, height)..edge(r.max.y, height) {
+            for x in edge(r.min.x, width)..edge(r.max.x, width) {
+                for (c, over) in image.get_pixel_mut(x, y).0.iter_mut().zip(gray) {
+                    *c = egui::lerp(f32::from(*c)..=over, share).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +251,26 @@ mod tests {
         let out = over(image, [1.0, 0.5, 0.0, 1.0]);
         assert_eq!(out.get_pixel(0, 0).0, [255, 128, 0, 255]);
         assert_eq!(out.get_pixel(1, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn covers_fill_their_boxes_and_no_more() {
+        let page = image::Rgba([200, 100, 0, 255]);
+        let mut image = image::RgbaImage::from_pixel(4, 8, page);
+        let cover = |kind, top, bottom| Cover {
+            kind,
+            rect: Rect::from_min_max(Pos2::new(0.0, top), Pos2::new(9.0, bottom)),
+            read: true,
+        };
+        let covers = [
+            cover(CoverKind::Keyboard, 3.0, 9.0),
+            cover(CoverKind::StatusBar, 0.0, 1.0),
+        ];
+        lay_covers(&mut image, &covers, 2.0);
+        let column = |y| image.get_pixel(3, y).0;
+        assert_eq!([column(0), column(1)], [[168, 113, 58, 255]; 2]);
+        assert_eq!([column(2), column(5)], [page.0; 2]);
+        assert_eq!([column(6), column(7)], [[96, 96, 96, 255]; 2]);
     }
 
     #[test]
