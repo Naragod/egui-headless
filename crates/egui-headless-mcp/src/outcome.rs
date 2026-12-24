@@ -92,7 +92,7 @@ pub fn key_stop(index: usize, status: &str) -> String {
 /// What a step of a batch that read nothing back still said beside its status: what showed
 /// under a held finger or at a stop, and any note, as `step 2: ...`.
 pub fn act_lines(index: usize, reply: &str) -> Option<String> {
-    let (said, _status) = reply.trim_end().rsplit_once('\n')?;
+    let (said, _status) = reply.rsplit_once("\nok · ")?;
     // The heading of the end part has nothing under it once the status is gone.
     let said = ["after the lift:", "at the end:"]
         .iter()
@@ -101,11 +101,54 @@ pub fn act_lines(index: usize, reply: &str) -> Option<String> {
     Some(format!("step {}: {}", index + 1, said.trim_end()))
 }
 
-/// A failure of one step, with what the steps before it said after its own words.
-pub fn step_fail(index: usize, total: usize, fail: &Fail, said: &[String]) -> Fail {
+/// What is known of the screen once a batch has failed.
+pub enum After {
+    /// What the steps that ran changed.
+    Read(String),
+    /// Nothing was read, though the app still answers.
+    Unread,
+    /// The app gave no answer to the step itself, so there is nothing to read.
+    Gone,
+}
+
+/// A failure of one step: its own words, the steps that ran and did not, what the ones that
+/// ran said, and what they changed.
+pub fn step_fail(index: usize, total: usize, fail: &Fail, said: &[String], after: &After) -> Fail {
     let head = format!("step {} of {total}: {}", index + 1, fail.text);
-    let lines: Vec<String> = std::iter::once(head).chain(said.iter().cloned()).collect();
+    let next = match after {
+        After::Unread if index > 0 => ". Next: ui_scene",
+        _ => "",
+    };
+    let ran = steps_ran(index, total).map(|ran| format!("{ran}{next}"));
+    let changes = match after {
+        After::Read(text) => Some(text.clone()),
+        After::Unread | After::Gone => None,
+    };
+    let lines: Vec<String> = std::iter::once(head)
+        .chain(ran)
+        .chain(said.iter().cloned())
+        .chain(changes)
+        .collect();
     Fail::new(&fail.kind, lines.join("\n"))
+}
+
+/// Which steps ran before the one at `index` failed, and which after it did not; `None` for a
+/// batch of one.
+pub fn steps_ran(index: usize, total: usize) -> Option<String> {
+    let span = |first: usize, last: usize| match last.saturating_sub(first) {
+        0 => format!("step {first}"),
+        _ => format!("steps {first} to {last}"),
+    };
+    match (index > 0, index + 1 < total) {
+        (true, true) => Some(format!(
+            "{} ran; {} did not",
+            span(1, index),
+            span(index + 2, total)
+        )),
+        (true, false) => Some(format!("{} ran", span(1, index))),
+        (false, true) => Some(format!("{} did not run", span(2, total))),
+        (false, false) => None,
+    }
 }
 
 /// A reply with `lines` ahead of its text.
@@ -198,17 +241,47 @@ mod tests {
             Some("step 1: note: swipe again")
         );
         assert_eq!(act_lines(0, "ok · scene 4 · settled"), None);
+        assert_eq!(
+            act_lines(0, "note: late\nok · scene 4 · settled\ntooltip: none").as_deref(),
+            Some("step 1: note: late"),
+            "a hover's reply ends with its tooltip"
+        );
     }
 
     #[test]
     fn a_failed_step_keeps_what_the_steps_before_it_said() {
         let fail = Fail::new("ref_gone", "w1 is gone");
         let said = ["step 1: while held".to_owned()];
+        let changes = After::Read("scene 5 since 2\n+ w2 label".into());
         assert_eq!(
-            step_fail(1, 3, &fail, &said),
-            Fail::new("ref_gone", "step 2 of 3: w1 is gone\nstep 1: while held")
+            step_fail(1, 3, &fail, &said, &changes),
+            Fail::new(
+                "ref_gone",
+                "step 2 of 3: w1 is gone\nstep 1 ran; step 3 did not\nstep 1: while held\nscene 5 since 2\n+ w2 label"
+            )
         );
-        assert_eq!(step_fail(0, 3, &fail, &[]).text, "step 1 of 3: w1 is gone");
+        assert_eq!(
+            step_fail(1, 3, &fail, &[], &After::Unread).text,
+            "step 2 of 3: w1 is gone\nstep 1 ran; step 3 did not. Next: ui_scene"
+        );
+        assert_eq!(
+            step_fail(1, 3, &fail, &[], &After::Gone).text,
+            "step 2 of 3: w1 is gone\nstep 1 ran; step 3 did not"
+        );
+        assert_eq!(
+            step_fail(0, 3, &fail, &[], &After::Unread).text,
+            "step 1 of 3: w1 is gone\nsteps 2 to 3 did not run"
+        );
+    }
+
+    #[test]
+    fn steps_ran_names_each_side_of_a_failure() {
+        let ran = |index, total| steps_ran(index, total).unwrap_or_default();
+        assert_eq!(ran(2, 4), "steps 1 to 2 ran; step 4 did not");
+        assert_eq!(ran(1, 4), "step 1 ran; steps 3 to 4 did not");
+        assert_eq!(ran(0, 4), "steps 2 to 4 did not run");
+        assert_eq!(ran(3, 4), "steps 1 to 3 ran");
+        assert_eq!(steps_ran(0, 1), None);
     }
 
     #[test]

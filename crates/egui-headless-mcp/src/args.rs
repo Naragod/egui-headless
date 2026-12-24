@@ -813,6 +813,7 @@ impl ToRequest for ResizeArgs {
         Ok(Request::Resize {
             width: self.width,
             height: self.height,
+            observe: wire::Observe::Diff,
         })
     }
 }
@@ -838,6 +839,7 @@ impl ToRequest for WaitForArgs {
             text: self.text,
             role: self.role,
             region: self.region,
+            observe: wire::Observe::Diff,
             max_ms: max_ms(self.max_ms)?,
         })
     }
@@ -925,7 +927,8 @@ pub struct BatchArgs {
 }
 
 /// The batch's requests. Every step but the last reads nothing back; the last reads what the
-/// batch asks for, so one call returns one observation.
+/// batch asks for, so one call returns one observation. A wait's own reply is the rows it
+/// found, which would drop what the steps before it changed, so even a last one reads nothing.
 pub fn batch_requests(batch: BatchArgs) -> Result<Vec<Request>, ArgError> {
     if batch.steps.is_empty() {
         return Err(ArgError("steps is empty".into()));
@@ -941,9 +944,39 @@ pub fn batch_requests(batch: BatchArgs) -> Result<Vec<Request>, ArgError> {
                 false => ObserveArg::None,
             };
             step_request(step, observe, batch.then.max_ms)
-                .map_err(|ArgError(why)| ArgError(format!("step {}: {why}", i + 1)))
+                .map(|request| quiet(request, i == last))
+                .map_err(|ArgError(why)| ArgError(format!("step {}: {why}; no step ran", i + 1)))
         })
         .collect()
+}
+
+/// The request with no read of its own, for the two acts whose tools take no `observe`.
+fn quiet(mut request: Request, last: bool) -> Request {
+    match &mut request {
+        Request::WaitFor { observe, .. } => *observe = wire::Observe::None,
+        Request::Resize { observe, .. } if !last => *observe = wire::Observe::None,
+        _ => {}
+    }
+    request
+}
+
+/// The read that shows what a batch's steps changed, as its `observe` asks, when its last
+/// step gave none. It waits the default time whatever the batch's own `max_ms`.
+pub fn batch_read(batch: &BatchArgs) -> Option<Request> {
+    match batch.then.observe {
+        ObserveArg::None => None,
+        ObserveArg::Diff => Some(Request::Changes {
+            max_ms: DEFAULT_MAX_MS,
+        }),
+        ObserveArg::Scene => Some(Request::Scene {
+            format: wire::Format::Rows,
+            root: None,
+            region: None,
+            min_severity: wire::Severity::Note,
+            full: false,
+            max_ms: DEFAULT_MAX_MS,
+        }),
+    }
 }
 
 fn step_request(step: Step, observe: ObserveArg, max_ms: Option<u64>) -> Result<Request, ArgError> {
@@ -1431,7 +1464,8 @@ mod tests {
             parse::<ResizeArgs>(json!({"width": 800, "height": 600})),
             Ok(Request::Resize {
                 width: 800.0,
-                height: 600.0
+                height: 600.0,
+                observe: Observe::Diff
             })
         );
     }
@@ -1457,6 +1491,7 @@ mod tests {
                 text: "Saved".into(),
                 role: None,
                 region: None,
+                observe: Observe::Diff,
                 max_ms: 5000
             })
         );
@@ -1468,6 +1503,7 @@ mod tests {
                 text: "Saved".into(),
                 role: Some("label".into()),
                 region: Some([0.0, 0.0, 300.0, 40.0]),
+                observe: Observe::Diff,
                 max_ms: 1500
             })
         );
@@ -1551,6 +1587,47 @@ mod tests {
         );
     }
 
+    fn batch(args: serde_json::Value) -> BatchArgs {
+        serde_json::from_value(args).expect("parse")
+    }
+
+    #[test]
+    fn a_wait_or_resize_inside_a_batch_takes_no_earlier_changes() {
+        let wait = json!({"tool": "ui_wait_for", "text": "Saved"});
+        let resize = json!({"tool": "ui_resize", "width": 800, "height": 600});
+        let observes = |steps: serde_json::Value| -> Vec<Observe> {
+            let requests = batch_requests(batch(json!({"steps": steps}))).expect("map");
+            let observe = |r: &Request| match r {
+                Request::WaitFor { observe, .. } | Request::Resize { observe, .. } => *observe,
+                other => panic!("{other:?}"),
+            };
+            requests.iter().map(observe).collect()
+        };
+        let (none, diff) = (Observe::None, Observe::Diff);
+        assert_eq!(observes(json!([wait, resize, resize])), [none, none, diff]);
+        assert_eq!(observes(json!([resize, wait])), [none, none]);
+    }
+
+    #[test]
+    fn a_batch_read_follows_observe() {
+        let read = |observe: &str| {
+            batch_read(&batch(
+                json!({"steps": [], "observe": observe, "max_ms": 9}),
+            ))
+        };
+        assert_eq!(read("diff"), Some(Request::Changes { max_ms: 1500 }));
+        assert!(matches!(
+            read("scene"),
+            Some(Request::Scene {
+                root: None,
+                region: None,
+                max_ms: 1500,
+                ..
+            })
+        ));
+        assert_eq!(read("none"), None);
+    }
+
     #[test]
     fn a_slim_schema_drops_nulls_noise_and_shared_schemas() {
         let mut schema = json!({
@@ -1627,5 +1704,6 @@ mod tests {
             panic!("should fail")
         };
         assert!(why.starts_with("step 2: app_stop"), "{why}");
+        assert!(why.ends_with("; no step ran"), "{why}");
     }
 }
