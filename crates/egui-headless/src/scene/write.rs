@@ -6,7 +6,7 @@ use super::words::{holds_whole, holds_words, words, words_in};
 use super::{CoverKind, Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::Format;
 use ahash::AHashSet as HashSet;
-use egui::{LayerId, Rect};
+use egui::{LayerId, Rect, Vec2};
 use std::fmt::Write as _;
 
 /// The most words a `seen since last read` list prints before it counts the rest.
@@ -99,7 +99,7 @@ fn find_by(s: &Scene, text: &str, full: bool, holds: impl Fn(&str, &str) -> bool
     if hits.is_empty() {
         let mut out = none_holds(s, "widget", text);
         for (i, v) in s.viewports.iter().enumerate() {
-            for (side, gap) in unlaid(s, i, v, v.rect.height()) {
+            for (side, gap) in unlaid(s, i, v, v.rect.size()) {
                 let _ = writeln!(
                     out,
                     "{} runs on {gap:.0} pt {side} with nothing laid out: rows there may show only once scrolled into view, so find cannot reach them; scroll it and find again",
@@ -122,12 +122,12 @@ pub(crate) fn none_holds(s: &Scene, what: &str, text: &str) -> String {
 }
 
 /// A note for each list with room for a row or more that is not laid out, whose words no read
-/// can rule out.
+/// can rule out. Half a point of slack takes in a row of just that size.
 pub(crate) fn unlaid_rows(s: &Scene) -> Vec<String> {
     let lists = s.viewports.iter().enumerate();
     lists
         .flat_map(|(i, v)| {
-            let sides = unlaid(s, i, v, row_height(s, i)).into_iter();
+            let sides = unlaid(s, i, v, smallest(s, i) - Vec2::splat(0.5)).into_iter();
             sides.map(|(side, gap)| {
                 format!(
                     "note: {} runs on {gap:.0} pt {side} with nothing laid out; scroll it to be sure",
@@ -138,11 +138,12 @@ pub(crate) fn unlaid_rows(s: &Scene) -> Vec<String> {
         .collect()
 }
 
-/// The height of the lowest widget in scroll area `i`, and no less than a line of small text.
-fn row_height(s: &Scene, i: usize) -> f32 {
-    let rows = s.widgets.iter().filter(|w| w.viewport == Some(i));
-    let least = rows.map(|w| w.rect.height()).fold(f32::INFINITY, f32::min);
-    least.max(SMALL_LINE)
+/// The least width and height of a widget in scroll area `i`, neither under a line of small
+/// text.
+fn smallest(s: &Scene, i: usize) -> Vec2 {
+    let inside = s.widgets.iter().filter(|w| w.viewport == Some(i));
+    let least = inside.fold(Vec2::INFINITY, |least, w| least.min(w.rect.size()));
+    least.max(Vec2::splat(SMALL_LINE))
 }
 
 /// Where keyboard focus is, as a reply's line: `focus` and the widget, or `focus none`.
@@ -538,21 +539,23 @@ fn hidden_notes(s: &Scene, root: Option<&Widget>, region: Option<Rect>) -> Strin
 
 /// The sides of scroll area `i` past which its content runs on for more than `least` points
 /// with no widget laid out there, and how far: a list that lays out only the rows in view.
-fn unlaid(s: &Scene, i: usize, v: &Viewport, least: f32) -> Vec<(&'static str, f32)> {
-    if !v.vertical {
-        return Vec::new();
-    }
+fn unlaid(s: &Scene, i: usize, v: &Viewport, least: Vec2) -> Vec<(&'static str, f32)> {
     let laid = s
         .widgets
         .iter()
         .filter(|w| w.viewport == Some(i))
         .fold(v.rect, |all, w| all.union(w.rect));
-    let above = laid.min.y - v.content.min.y;
-    let below = v.content.max.y - laid.max.y;
-    [("above", above), ("below", below)]
-        .into_iter()
-        .filter(|(_, gap)| *gap > least)
-        .collect()
+    let before = laid.min - v.content.min;
+    let after = v.content.max - laid.max;
+    [
+        ("above", before.y, v.vertical && before.y > least.y),
+        ("below", after.y, v.vertical && after.y > least.y),
+        ("to the left", before.x, v.horizontal && before.x > least.x),
+        ("to the right", after.x, v.horizontal && after.x > least.x),
+    ]
+    .into_iter()
+    .filter_map(|(side, gap, runs_on)| runs_on.then_some((side, gap)))
+    .collect()
 }
 
 /// How many rows of scroll area `i` lie out of view on each side.
@@ -579,7 +582,7 @@ fn viewport_notes(s: &Scene, i: usize, v: &Viewport) -> String {
             viewport_name(v)
         );
     }
-    for (side, gap) in unlaid(s, i, v, v.rect.height()) {
+    for (side, gap) in unlaid(s, i, v, v.rect.size()) {
         let _ = writeln!(
             out,
             "({} runs on {gap:.0} pt {side} with nothing laid out; rows there may show only once scrolled into view)",

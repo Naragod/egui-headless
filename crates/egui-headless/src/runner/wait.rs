@@ -126,7 +126,17 @@ impl<A: eframe::App> Runner<A> {
 
     /// The reply once nothing holds the words, with what could make that a false good news.
     fn gone(&mut self, id: u64, wanted: &Wanted, observe: Observe, settled: bool) -> Reply {
-        let unread = (!self.has_shown(wanted)).then(|| {
+        let mut widgets = self.latest.widgets.iter();
+        let cut = widgets
+            .find(|w| wanted.holds(w, scene::holds_words))
+            .map(|w| {
+                format!(
+                    "note: {} has \"{}\" inside a longer number, which does not count",
+                    scene::listed(w),
+                    wanted.text
+                )
+            });
+        let unread = (cut.is_none() && !self.has_shown(wanted)).then(|| {
             format!(
                 "note: nothing this run remembers held \"{}\"; check the spelling",
                 wanted.text
@@ -134,6 +144,7 @@ impl<A: eframe::App> Runner<A> {
         });
         let notes: Vec<String> = scene::unlaid_rows(&self.latest)
             .into_iter()
+            .chain(cut)
             .chain(unread)
             .collect();
         let reply = match observe {

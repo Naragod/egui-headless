@@ -50,6 +50,7 @@ impl<A: eframe::App> Runner<A> {
             [] => {
                 let near = scene::closest(asked, &self.latest);
                 let why = scene::none(asked, &near);
+                self.turn.notes.extend(scene::unlaid_rows(&self.latest));
                 (near, Err(bad_request(id, why)))
             }
             many => (
