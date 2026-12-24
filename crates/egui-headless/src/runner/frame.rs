@@ -52,7 +52,7 @@ impl<A: eframe::App> Runner<A> {
         };
         let was = self.keyboard;
         self.keyboard = was.after(&seen);
-        if self.keyboard.is_up() != was.is_up() || self.keyboard.is_counting(seen.focus) {
+        if self.keyboard.is_up() != was.is_up() || self.keyboard.is_counting() {
             self.ctx.request_repaint();
         }
     }

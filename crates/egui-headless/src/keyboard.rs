@@ -79,14 +79,16 @@ impl Keyboard {
             true => seen.focus,
             false => self.field,
         };
-        let quiet = match asks {
+        // A field out of view that keeps focus is no quiet: the next one still gets its frames.
+        let holds = field.is_some() && seen.focus == field;
+        let quiet = match asks || holds {
             true => 0,
             false => self.quiet.saturating_add(1),
         };
         // The room Back gives a page may bring the field into view again, which is no new ask.
         let closed_on = self.closed_on.filter(|f| seen.focus == Some(*f));
         let anew = seen.ask == Ask::Again || (asks && !self.asked && closed_on.is_none());
-        let let_go = quiet >= QUIET && (field.is_none() || seen.focus != field);
+        let let_go = quiet >= QUIET;
         let wanted = anew || (self.wanted && !let_go);
         Self {
             up: match seen.finger_down {
@@ -112,8 +114,8 @@ impl Keyboard {
     }
 
     /// Whether it waits on more frames to tell a field's end from a move to the next one.
-    pub fn is_counting(self, focus: Option<Id>) -> bool {
-        self.wanted && self.quiet > 0 && (self.field.is_none() || focus != self.field)
+    pub fn is_counting(self) -> bool {
+        self.wanted && self.quiet > 0
     }
 }
 
@@ -165,7 +167,12 @@ mod tests {
     fn it_stays_up_while_a_field_out_of_view_keeps_focus() {
         let (k, ups) = run(raised(), &[seen(Ask::Nothing, Some("name")); 40]);
         assert!(ups.iter().all(|up| *up), "{ups:?}");
-        assert!(!k.is_counting(Some(Id::unique("name"))));
+        assert!(!k.is_counting());
+        let next = [
+            seen(Ask::Nothing, Some("city")),
+            seen(Ask::Text, Some("city")),
+        ];
+        assert_eq!(run(k, &next).1, [true, true], "and from it to the next");
     }
 
     #[test]
@@ -206,10 +213,10 @@ mod tests {
     #[test]
     fn it_counts_frames_only_while_a_drop_is_in_doubt() {
         let mut k = raised();
-        let mut counting = vec![k.is_counting(None)];
+        let mut counting = vec![k.is_counting()];
         for _ in 0..3 {
             k = k.after(&seen(Ask::Nothing, None));
-            counting.push(k.is_counting(None));
+            counting.push(k.is_counting());
         }
         assert_eq!(counting, [false, true, true, false]);
     }
