@@ -5,7 +5,7 @@ use super::words::{holds_words, words, words_in};
 use super::{Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::Format;
 use ahash::AHashSet as HashSet;
-use egui::Rect;
+use egui::{LayerId, Rect};
 use std::fmt::Write as _;
 
 /// The most words a `seen since last read` list prints before it counts the rest.
@@ -47,10 +47,11 @@ pub(super) fn kept<'a>(
     {
         return Err(format!("no widget {r} in scene {}\n", s.header.number));
     }
+    let twins: Vec<LayerId> = root.map(|r| twin_layers(s, r)).unwrap_or_default();
     let keep = |w: &Widget| {
         !w.hidden
             && !w.unpainted
-            && root.is_none_or(|r| inside(w, r))
+            && root.is_none_or(|r| inside(w, r, &twins))
             && filter.region.is_none_or(|g| w.lies_in(g))
     };
     Ok((root, s.widgets.iter().filter(|w| keep(w)).collect()))
@@ -241,11 +242,20 @@ pub(super) fn quoted_list(items: &[String]) -> String {
     }
 }
 
-/// `root` holds `w`: its box holds `w`'s box, or `w` sits in the window `root` names. Two
-/// windows may share a title, and then the layer tells them apart.
-fn inside(w: &Widget, root: &Widget) -> bool {
-    let other_layer = w.layer.zip(root.layer).is_some_and(|(a, b)| a != b);
-    let named_box = root.is_window() && w.container == root.name && !other_layer;
+/// The layers of the other windows that share `root`'s title.
+fn twin_layers(s: &Scene, root: &Widget) -> Vec<LayerId> {
+    s.widgets
+        .iter()
+        .filter(|w| w.is_window() && w.name == root.name && w.layer != root.layer)
+        .filter_map(|w| w.layer)
+        .collect()
+}
+
+/// `root` holds `w`: its box holds `w`'s box, or `w` sits in the window `root` names, or in a
+/// menu open over it, rather than in one of the `twins` that share its title.
+fn inside(w: &Widget, root: &Widget, twins: &[LayerId]) -> bool {
+    let in_twin = w.layer.is_some_and(|l| twins.contains(&l));
+    let named_box = root.is_window() && w.container == root.name && !in_twin;
     std::ptr::eq(w, root) || named_box || root.rect.expand(1.0).contains_rect(w.rect)
 }
 
