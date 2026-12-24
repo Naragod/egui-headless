@@ -253,7 +253,6 @@ pub struct Row {
     pub role: String,
     pub words: String,
     pub value: String,
-    pub state: String,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -270,13 +269,7 @@ pub fn table(text: &str) -> Vec<Row> {
             .position(|h| *h == name)
             .unwrap_or_else(|| panic!("no {name} column"))
     };
-    let (r, role, words, value, state) = (
-        col("ref"),
-        col("role"),
-        col("words"),
-        col("value"),
-        col("state"),
-    );
+    let (r, role, words, value) = (col("ref"), col("role"), col("words"), col("value"));
     let (x, y, w, h) = (col("x"), col("y"), col("w"), col("h"));
     lines
         .map(|l| l.split('\t').collect::<Vec<_>>())
@@ -286,7 +279,6 @@ pub fn table(text: &str) -> Vec<Row> {
             role: c[role].into(),
             words: c[words].into(),
             value: c[value].into(),
-            state: c[state].into(),
             x: c[x].parse().expect("x"),
             y: c[y].parse().expect("y"),
             w: c[w].parse().expect("w"),
@@ -304,6 +296,14 @@ pub fn find<'a>(rows: &'a [Row], role: &str, words: &str) -> &'a Row {
 
 pub fn has(rows: &[Row], words: &str) -> bool {
     rows.iter().any(|r| r.words.contains(words))
+}
+
+/// `request` with the fields of `extra` added.
+pub fn with(mut request: Value, extra: Value) -> Value {
+    for (name, value) in extra.as_object().expect("fields") {
+        request[name] = value.clone();
+    }
+    request
 }
 
 pub fn by_ref(r: &str) -> Value {

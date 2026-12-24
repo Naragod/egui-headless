@@ -3,7 +3,7 @@
 mod common;
 
 use common::probe::{FRAME_MS_ENV, MIN_SIZE_ENV, RELEASE_ENV};
-use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table};
+use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table, with};
 use egui_headless::protocol::{ErrorKind, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -95,22 +95,23 @@ fn the_apps_own_theme_and_style_survive() {
     assert_eq!(style["os"], host);
 }
 
-/// CPU seconds the process has used so far.
+/// CPU seconds the process has used so far; a reading that fails, fails the test.
 fn cpu_seconds(pid: u32) -> f64 {
     let out = std::process::Command::new("ps")
         .args(["-o", "time=", "-p", &pid.to_string()])
         .output()
         .expect("ps");
+    assert!(out.status.success(), "ps: {out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
     // `[[dd-]hh:]mm:ss[.cc]`
     let (days, clock) = text
         .trim()
         .split_once('-')
         .map_or((0.0, text.trim()), |(d, rest)| {
-            (d.parse().unwrap_or(0.0), rest)
+            (d.parse().expect("days"), rest)
         });
     let secs = clock.split(':').fold(0.0, |acc, part| {
-        acc * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+        acc * 60.0 + part.parse::<f64>().expect("a clock")
     });
     days * 86_400.0 + secs
 }
@@ -344,11 +345,10 @@ fn a_picture_under_one_pixel_is_refused() {
 
 fn press(c: &mut Client, extra: Value) -> String {
     let button = c.ref_of("button", "Press me");
-    let mut request = json!({ "op": "click", "target": by_ref(&button) });
-    for (k, v) in extra.as_object().expect("an object") {
-        request[k] = v.clone();
-    }
-    c.ok(request);
+    c.ok(with(
+        json!({ "op": "click", "target": by_ref(&button) }),
+        extra,
+    ));
     find(&c.table(), "label", "pressed ").words.clone()
 }
 
@@ -489,7 +489,7 @@ fn the_output_hook_runs_each_frame_and_the_theme_setting_reaches_egui() {
 
 #[test]
 fn the_apps_zoom_shrinks_the_points_and_keeps_the_window() {
-    let app = App::start_with("probe", &[(egui_headless::protocol::SIZE_ENV, "640x480")]);
+    let app = App::start_with("probe", &[(SIZE_ENV, "640x480")]);
     let mut c = app.client();
     c.command("zoom", json!({ "factor": 1.25 }));
     let header = c.ok(json!({ "op": "scene" })).text;
@@ -515,13 +515,7 @@ fn window_size(c: &mut Client) -> String {
 
 #[test]
 fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
-    let app = App::start_with(
-        "probe",
-        &[
-            (egui_headless::protocol::SIZE_ENV, "200x100"),
-            (MIN_SIZE_ENV, "300x200"),
-        ],
-    );
+    let app = App::start_with("probe", &[(SIZE_ENV, "200x100"), (MIN_SIZE_ENV, "300x200")]);
     let mut c = app.client();
     assert_eq!(
         window_size(&mut c),

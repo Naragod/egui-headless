@@ -19,7 +19,7 @@ unsafe_code = "forbid"
 workspace = true
 
 [dependencies]
-egui-headless = { path = "CRATE", default-features = false }
+egui-headless = { path = 'CRATE', default-features = false }
 "#;
 
 #[test]
