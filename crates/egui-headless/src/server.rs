@@ -226,6 +226,8 @@ fn connection(stream: TcpStream, token: &str, tx: &Sender<Msg>, shared: &Shared)
     let (Ok(writer), Ok(timer)) = (stream.try_clone(), stream.try_clone()) else {
         return;
     };
+    // Without this the end of a reply can wait 40 ms for Linux to confirm the start of it.
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(UNTRUSTED_WAIT));
     let trusted = || {
         let _ = timer.set_read_timeout(None);
