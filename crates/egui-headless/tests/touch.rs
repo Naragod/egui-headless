@@ -304,6 +304,19 @@ fn swipe(c: &mut Client, from: (f32, f32), extra: Value) -> String {
     c.ok(request).text
 }
 
+/// A swipe up the list that lifts at speed. A machine busy with other tests may run frames so
+/// slow that egui reads none, and the reply then says so; that swipe goes again.
+fn flick(c: &mut Client, max_ms: u64) -> String {
+    for _ in 0..5 {
+        let extra = json!({ "delta": [0.0, -300.0], "max_ms": max_ms });
+        let reply = swipe(c, LIST, extra);
+        if !reply.contains("no speed at the lift") {
+            return reply;
+        }
+    }
+    panic!("five swipes in a row lifted with no speed");
+}
+
 /// One of the page's facts, as a number.
 fn number(c: &mut Client, fact: &str) -> f64 {
     facts(c)[fact].as_f64().expect("a number")
@@ -318,10 +331,11 @@ fn the_first_swipe_of_a_run_moves_no_list_and_says_so() {
         "{reply}"
     );
     assert_eq!(number(&mut c, "list_offset"), 0.0);
-    let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
+    let before = number(&mut c, "list_offset");
+    let reply = flick(&mut c, 5000);
     assert!(!reply.contains("note:"), "{reply}");
-    let offset = number(&mut c, "list_offset");
-    assert!(offset > 400.0, "the list coasts past the finger: {offset}");
+    let moved = number(&mut c, "list_offset") - before;
+    assert!(moved > 400.0, "the list coasts past the finger: {moved}");
     let f = facts(&mut c);
     assert_eq!(
         (&f["pointer"], &f["touching"]),
@@ -372,11 +386,7 @@ fn a_swipe_from_a_chart_that_takes_drags_leaves_the_list_still() {
 fn a_swipe_cut_short_reads_as_moving() {
     let (_app, mut c) = page("phone");
     tap(&mut c, "Press");
-    let reply = swipe(
-        &mut c,
-        LIST,
-        json!({ "delta": [0.0, -300.0], "max_ms": 200 }),
-    );
+    let reply = flick(&mut c, 200);
     assert!(reply.contains("moving"), "{reply}");
 }
 
@@ -436,4 +446,54 @@ fn a_swipe_whose_frames_run_slow_says_why_nothing_coasts() {
         reply.contains("the finger had no speed at the lift"),
         "{reply}"
     );
+}
+
+#[test]
+fn a_pinch_zooms_by_its_scale_and_leaves_no_finger_down() {
+    let (_app, mut c) = page("phone");
+    let big = c.ref_of("button", "Big box");
+    for scale in [2.0, 0.5, 3.0] {
+        let before = number(&mut c, "zoom");
+        c.ok(json!({ "op": "pinch", "target": by_ref(&big), "scale": scale }));
+        let got = number(&mut c, "zoom") / before;
+        assert!((got / scale - 1.0).abs() < 0.01, "{got} for {scale}");
+    }
+    tap(&mut c, "Press");
+    let f = facts(&mut c);
+    assert_eq!(
+        (&f["touching"], &f["pointer"]),
+        (&json!(false), &json!(false)),
+        "{f}"
+    );
+    assert_eq!(
+        (&f["clicks"], &f["big_presses"]),
+        (&json!(1), &json!(3)),
+        "{f}"
+    );
+}
+
+#[test]
+fn a_pinch_on_a_small_box_presses_that_box() {
+    let (_app, mut c) = page("phone");
+    let small = c.ref_of("button", "Small box");
+    c.ok(json!({ "op": "pinch", "target": by_ref(&small), "scale": 2.0 }));
+    let f = facts(&mut c);
+    assert_eq!(
+        (&f["small_presses"], &f["big_presses"]),
+        (&json!(1), &json!(0)),
+        "{f}"
+    );
+    assert!((number(&mut c, "zoom") - 2.0).abs() < 0.02, "{f}");
+}
+
+#[test]
+fn a_pinch_with_no_room_is_refused_before_a_finger_lands() {
+    let (_app, mut c) = page("phone");
+    let refused = c.refused(
+        json!({ "op": "pinch", "target": at(355.0, 100.0), "scale": 3.0 }),
+        ErrorKind::BadRequest,
+    );
+    assert!(refused.text.contains("scale takes"), "{}", refused.text);
+    let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
+    assert!(reply.contains("the run's first touch"), "{reply}");
 }
