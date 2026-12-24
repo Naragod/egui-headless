@@ -252,7 +252,7 @@ impl<A: eframe::App> Runner<A> {
     /// Where an act went, in words: the widget its ref names, or its point, with the control
     /// egui handed a click there, or with no field to take typed text.
     fn sent_where(&self, sent: &Sent) -> String {
-        let named = |w: &Widget| format!("{} {} \"{}\"", w.r#ref, w.role, w.name);
+        let named = |w: &Widget| format!("{} {}", w.r#ref, scene::called(w));
         let [x, y] = match &sent.target {
             None => return String::new(),
             Some(Target::Ref(r)) => {

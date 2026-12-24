@@ -28,6 +28,7 @@ pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::{RefBook, refs_in};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub use words::holds_words;
+pub(crate) use write::called;
 pub use write::{at_a_glance, find, find_with, focus_line, write};
 
 use crate::protocol::Severity;
@@ -315,7 +316,7 @@ impl Fill {
 
 impl Widget {
     /// A shown widget with a role and a place, and nothing more.
-    fn bare(role: &str, rect: Rect, shown: Rect) -> Self {
+    pub(crate) fn bare(role: &str, rect: Rect, shown: Rect) -> Self {
         Self {
             r#ref: String::new(),
             id: 0,

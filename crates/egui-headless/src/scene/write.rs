@@ -585,3 +585,8 @@ pub(super) fn place(r: Rect) -> String {
 pub fn at_a_glance(w: &Widget) -> String {
     format!("{} \"{}\" {}", w.role, words(shown_words(w)), place(w.rect))
 }
+
+/// A widget's role and words, for a message that names it.
+pub(crate) fn called(w: &Widget) -> String {
+    format!("{} \"{}\"", w.role, words(&w.name))
+}

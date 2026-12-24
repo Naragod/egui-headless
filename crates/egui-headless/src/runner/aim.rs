@@ -3,7 +3,7 @@
 use super::reply::bad_request;
 use super::{Runner, Turn};
 use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Reply, Target};
-use crate::scene::{self, Scene, Widget};
+use crate::scene::{self, Scene, Widget, called};
 use crate::surface::Pointer;
 use egui::{LayerId, Order, Pos2};
 use serde_json::json;
@@ -183,8 +183,8 @@ fn unsure_ref(id: u64, r: &str, w: &Widget) -> Reply {
     bad_request(
         id,
         format!(
-            "{r} is {} \"{}\" here, one of several alike that only their order tells apart, and this run had not shown it, so it may be another one. Read the screen first",
-            w.role, w.name
+            "{r} is {} here, one of several alike that only their order tells apart, and this run had not shown it, so it may be another one. Read the screen first",
+            called(w)
         ),
     )
 }
@@ -192,10 +192,7 @@ fn unsure_ref(id: u64, r: &str, w: &Widget) -> Reply {
 fn out_of_view(id: u64, r: &str, w: &Widget) -> Reply {
     bad_request(
         id,
-        format!(
-            "{r} {} \"{}\" is out of view; scroll or resize first",
-            w.role, w.name
-        ),
+        format!("{r} {} is out of view; scroll or resize first", called(w)),
     )
 }
 
@@ -203,8 +200,8 @@ fn disabled(id: u64, r: &str, w: &Widget) -> Reply {
     bad_request(
         id,
         format!(
-            "{r} {} \"{}\" is disabled, so a click would do nothing; none was sent. Enable it first, or read the screen for why it is off",
-            w.role, w.name
+            "{r} {} is disabled, so a click would do nothing; none was sent. Enable it first, or read the screen for why it is off",
+            called(w)
         ),
     )
 }
@@ -229,8 +226,10 @@ pub(super) fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2, with: Pointer) ->
     bad_request(
         id,
         format!(
-            "{r} {} \"{}\" took no focus from a {press} at {:.0},{:.0}, so nothing was typed. {why}",
-            w.role, w.name, at.x, at.y
+            "{r} {} took no focus from a {press} at {:.0},{:.0}, so nothing was typed. {why}",
+            called(w),
+            at.x,
+            at.y
         ),
     )
 }
@@ -242,13 +241,13 @@ fn covered(id: u64, r: &str, w: &Widget, top: LayerId, now: &Scene) -> Reply {
         .iter()
         .find(|o| o.role == "window" && o.layer == Some(top))
         .map_or("a window or popup".to_owned(), |o| {
-            format!("window \"{}\" ({})", o.name, o.r#ref)
+            format!("{} ({})", called(o), o.r#ref)
         });
     bad_request(
         id,
         format!(
-            "{r} {} \"{}\" is covered by {over}; a click there would land on it. Move or close it first.",
-            w.role, w.name
+            "{r} {} is covered by {over}; a click there would land on it. Move or close it first.",
+            called(w)
         ),
     )
 }
@@ -274,8 +273,10 @@ fn caught(id: u64, r: &str, w: &Widget, taker: Option<&Widget>) -> Reply {
         return bad_request(
             id,
             format!(
-                "{r} {} \"{}\" names a list or other box whose rows take the click at every point tried, like {} {} \"{}\"; a click there would land on a row, not on {r}. To act on a row, click a row in it",
-                w.role, w.name, o.r#ref, o.role, o.name
+                "{r} {} names a list or other box whose rows take the click at every point tried, like {} {}; a click there would land on a row, not on {r}. To act on a row, click a row in it",
+                called(w),
+                o.r#ref,
+                called(o)
             ),
         );
     }
@@ -284,13 +285,13 @@ fn caught(id: u64, r: &str, w: &Widget, taker: Option<&Widget>) -> Reply {
             true => ", which draws nothing",
             false => "",
         };
-        format!("{} {} \"{}\"{drawn}", o.r#ref, o.role, o.name)
+        format!("{} {}{drawn}", o.r#ref, called(o))
     });
     bad_request(
         id,
         format!(
-            "{r} {} \"{}\" lies under {by}, added later on its layer, so it takes the click at every point tried. A click there would land on it, not on {r}.",
-            w.role, w.name
+            "{r} {} lies under {by}, added later on its layer, so it takes the click at every point tried. A click there would land on it, not on {r}.",
+            called(w)
         ),
     )
 }
@@ -304,16 +305,14 @@ fn ref_gone(id: u64, r: &str, was: &Widget, here: Option<&Widget>, now: &Scene) 
         .filter(|w| same_widget(w, was))
         .map(|w| w.r#ref.clone())
         .collect();
-    let names = here.map_or("nothing".to_owned(), |w| {
-        format!("{} \"{}\"", w.role, w.name)
-    });
+    let names = here.map_or("nothing".to_owned(), called);
     let listed = match same.is_empty() {
         true => "none".to_owned(),
         false => same.join(", "),
     };
     let text = format!(
-        "{r} was {} \"{}\" and now names {names}. Refs with the same words: {listed}. Read the scene again.",
-        was.role, was.name,
+        "{r} was {} and now names {names}. Refs with the same words: {listed}. Read the scene again.",
+        called(was),
     );
     Reply {
         data: Some(json!({ "same_words": same })),
@@ -342,5 +341,24 @@ mod tests {
             ..named(now)
         };
         assert!(!same_widget(&other, &named(was)), "another widget");
+    }
+
+    #[test]
+    fn a_refusal_stays_on_one_line_whatever_the_widgets_words_hold() {
+        let w = Widget {
+            r#ref: "w1".into(),
+            ..label("Pay \"rent\"\nnow", 10.0)
+        };
+        let at = Pos2::ZERO;
+        for refused in [
+            out_of_view(1, "w1", &w),
+            disabled(1, "w1", &w),
+            no_focus(1, "w1", &w, at, Pointer::Mouse),
+            caught(1, "w1", &w, Some(&w)),
+        ] {
+            let text = refused.text;
+            assert_eq!(text.lines().count(), 1, "{text}");
+            assert!(text.contains(r#"label "Pay \"rent\"\nnow""#), "{text}");
+        }
     }
 }

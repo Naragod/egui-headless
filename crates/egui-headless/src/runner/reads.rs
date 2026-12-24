@@ -227,29 +227,8 @@ pub(super) mod tests {
         let rect = Rect::from_min_size(egui::pos2(8.0, y), egui::vec2(60.0, 14.0));
         Widget {
             r#ref: format!("w{name}"),
-            id: 0,
-            role: "label".into(),
             name: name.into(),
-            value: String::new(),
-            elided: None,
-            rect,
-            shown: rect,
-            hidden: false,
-            clickable: false,
-            state: String::new(),
-            container: String::new(),
-            viewport: None,
-            pane: None,
-            layer: None,
-            covered: false,
-            unpainted: false,
-            hit_order: None,
-            named_id: false,
-            by_order: false,
-            row_box: None,
-            takes_click: false,
-            faded: false,
-            parts: Vec::new(),
+            ..Widget::bare("label", rect, rect)
         }
     }
 
