@@ -457,3 +457,100 @@ fn a_region_read_moves_the_diff_start() {
         .text;
     assert!(diff.contains(&format!("since {found}")), "{diff}");
 }
+
+/// The one line of a reply that says what came of the act.
+fn outcome(reply: &str) -> &str {
+    let says = |l: &&str| l.contains("no changes") || l.contains(" was sent ");
+    let mut lines = reply.lines().filter(says);
+    let line = lines
+        .next()
+        .unwrap_or_else(|| panic!("no such line: {reply}"));
+    assert_eq!(lines.next(), None, "{reply}");
+    line
+}
+
+const BARE: (f32, f32) = (600.0, 470.0);
+
+fn click_at(c: &mut Client, (x, y): (f32, f32)) -> String {
+    c.ok(json!({ "op": "click", "target": at(x, y) })).text
+}
+
+#[test]
+fn a_click_that_changes_nothing_says_where_it_went() {
+    let (_app, mut c) = seeded(0);
+    assert_eq!(
+        outcome(&click_at(&mut c, BARE)),
+        "no changes: the click was sent at 600,470, and no control took it; it changed no row or state"
+    );
+    let help = c.ref_of("button", "Help");
+    let opened = c.click(&help).text;
+    assert!(!opened.contains("was sent"), "{opened}");
+    let named = format!("{help} button \"Help\"");
+    assert_eq!(
+        outcome(&c.click(&help).text),
+        format!("no changes: the click was sent to {named}; it changed no row or state")
+    );
+    // egui hands a click just outside a button to it, so the reply names it all the same.
+    let near = find(&c.table(), "button", "Help").clone();
+    let near = (near.x + near.w / 2.0, near.y - 3.0);
+    let said = click_at(&mut c, near);
+    assert!(
+        outcome(&said).contains(&format!(", and {named} took it")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_dead_act_after_live_ones_does_not_claim_their_changes() {
+    let (_app, mut c) = seeded(0);
+    let urgent = c.ref_of("checkbox", "Urgent");
+    let quietly = |r: &str| json!({ "op": "click", "target": by_ref(r), "observe": "none" });
+    c.ok(quietly(&urgent));
+    let reply = click_at(&mut c, BARE);
+    assert!(reply.contains("Urgent"), "{reply}");
+    assert!(
+        outcome(&reply).starts_with("the click was sent at 600,470"),
+        "{reply}"
+    );
+    // Turned back, the screen reads as it did; the click still worked.
+    c.ok(quietly(&urgent));
+    c.ok(json!({ "op": "scene" }));
+    c.ok(quietly(&urgent));
+    assert_eq!(
+        outcome(&c.click(&urgent).text),
+        "no changes since your last read, though the screen changed in between"
+    );
+}
+
+#[test]
+fn an_act_whose_work_shows_on_no_row_is_not_called_dead() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    for (button, said) in [
+        ("Copy", "copied \"probe text\""),
+        ("Link", "link \"https://example.com/docs\""),
+        (
+            "Title",
+            "no changes on screen, but the app sent a window or clipboard command; app_log lists it",
+        ),
+    ] {
+        let r = c.ref_of("button", button);
+        for _ in 0..2 {
+            let reply = c.click(&r).text;
+            assert!(reply.lines().any(|l| l == said), "{button}: {reply}");
+            assert!(!reply.contains("was sent"), "{button}: {reply}");
+        }
+    }
+}
+
+#[test]
+fn text_sent_to_a_point_with_no_field_says_so() {
+    let app = App::start("edge");
+    let mut c = app.client();
+    c.table();
+    let typed = json!({ "op": "type_text", "target": at(BARE.0, BARE.1), "text": "abc" });
+    assert_eq!(
+        outcome(&c.ok(typed).text),
+        "no changes: the text was sent at 600,470, and no field has focus; it changed no row or state"
+    );
+}
