@@ -3,10 +3,10 @@
 //!
 //! It has a form, a list that scrolls, a help window, a drop target, a chart drawn with the
 //! painter whose hover fades the other bars, tooltips, a hover card, a toast, a fade, and an
-//! "Open file…" button that holds the UI thread for 4 s the way a native file dialog does. It also carries
-//! planted faults for an agent to find: the open count includes done tasks, the footer is too
-//! faint to read, a long task name sits lower than its row, and the Details hover is a wall of
-//! words.
+//! "Open file…" button that holds the UI thread for 4 s the way a native file dialog does. It
+//! also carries planted faults for an agent to find: the open count includes done tasks, the
+//! footer is too faint to read, the task boxes have no names, a long task name sits lower than
+//! its row, and the Details hover is a wall of words.
 
 use eframe::egui;
 use serde_json::json;
