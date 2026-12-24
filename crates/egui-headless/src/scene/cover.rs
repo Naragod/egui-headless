@@ -57,16 +57,14 @@ impl Cover {
 
     /// The button bar of a phone on its side stands along the right edge.
     pub(crate) fn is_upright(&self) -> bool {
-        self.rect.height() > self.rect.width()
+        self.kind == CoverKind::ButtonBar && self.rect.min.y <= 0.0
     }
 
     /// The part of `area` on the free side of it; not positive when there is none.
     fn free_of(&self, area: Rect) -> Rect {
         match self.kind {
             CoverKind::StatusBar => area.with_min_y(area.min.y.max(self.rect.max.y)),
-            CoverKind::ButtonBar if self.is_upright() => {
-                area.with_max_x(area.max.x.min(self.rect.min.x))
-            }
+            _ if self.is_upright() => area.with_max_x(area.max.x.min(self.rect.min.x)),
             _ => area.with_max_y(area.max.y.min(self.rect.min.y)),
         }
     }
@@ -79,7 +77,7 @@ impl Cover {
                 let down = v.rect.min.y - v.content.min.y;
                 v.vertical && free.height() >= row.height() && row.min.y + down >= free.min.y
             }
-            CoverKind::ButtonBar if self.is_upright() => {
+            _ if self.is_upright() => {
                 let left = v.rect.max.x - v.content.max.x;
                 v.horizontal && free.width() >= row.width() && row.max.x + left <= free.max.x
             }
@@ -120,8 +118,17 @@ pub(super) fn under(covers: &[Cover], w: &Widget) -> Option<CoverKind> {
 /// Whether closing the keyboard is what a touch on `w` waits for: it lies under it, or its page
 /// made room and cut it out of view there.
 pub(crate) fn waits_on_keyboard(s: &Scene, w: &Widget) -> bool {
-    let cut = |c: &Cover| w.hidden && c.rect.contains_rect(w.rect);
+    let cut = |c: &Cover| is_cut_out(s, w, c);
     !w.covered && (w.under == Some(CoverKind::Keyboard) || keyboard(s).is_some_and(cut))
+}
+
+/// Whether `w` is out of view where `cover` lies. One its list scrolled away is not, when the
+/// list ends short of the cover.
+fn is_cut_out(s: &Scene, w: &Widget, cover: &Cover) -> bool {
+    let reaches = |v: &Viewport| v.rect.expand(1.0).intersects(cover.rect);
+    w.hidden
+        && cover.rect.contains_rect(w.rect)
+        && w.viewport.is_none_or(|i| reaches(&s.viewports[i]))
 }
 
 /// The part of `window` that no cover takes.
@@ -145,9 +152,12 @@ pub(super) fn keyboard_words(s: &Scene) -> Option<String> {
 
 /// Which way the keyboard went between two scenes, and how many rows it lies over now.
 pub fn keyboard_moved(before: &Scene, after: &Scene) -> Option<String> {
-    match (keyboard(before), keyboard_words(after)) {
+    match (keyboard_words(before), keyboard_words(after)) {
         (Some(_), None) => Some("keyboard down".to_owned()),
         (None, Some(place)) => Some(format!("keyboard up {place}{}", rows_under(after))),
+        (Some(was), Some(place)) if was != place => {
+            Some(format!("keyboard now {place}{}", rows_under(after)))
+        }
         _ => None,
     }
 }
@@ -173,7 +183,11 @@ fn covers_flag(s: &Scene, cover: &Cover) -> Option<Flag> {
     if lost.is_empty() {
         return None;
     }
-    let what = match (cover.kind, lost.len()) {
+    let count = match cover.kind {
+        CoverKind::StatusBar => row_groups(&lost).len(),
+        CoverKind::Keyboard | CoverKind::ButtonBar => lost.len(),
+    };
+    let what = match (cover.kind, count) {
         (CoverKind::StatusBar, 1) => "1 row".to_owned(),
         (CoverKind::StatusBar, n) => format!("{n} rows"),
         (_, 1) => "1 control".to_owned(),
@@ -209,7 +223,7 @@ fn covers_flag(s: &Scene, cover: &Cover) -> Option<Flag> {
 fn is_lost(s: &Scene, w: &Widget, cover: &Cover) -> bool {
     let lies = w.under == Some(cover.kind);
     if w.is_text_input() && w.has_state("focused") {
-        return lies || (w.hidden && cover.rect.contains_rect(w.rect));
+        return lies || is_cut_out(s, w, cover);
     }
     let words = cover.kind == CoverKind::StatusBar && !w.name.is_empty();
     lies && !w.covered && (is_control(w) || words) && !can_clear(s, w, cover)
@@ -262,6 +276,14 @@ mod tests {
         assert_eq!(kind(&covers, 438.0), Some(CoverKind::Keyboard));
         assert_eq!(kind(&covers, 731.9), Some(CoverKind::Keyboard));
         assert_eq!(kind(&covers, 780.0), Some(CoverKind::ButtonBar));
+    }
+
+    #[test]
+    fn a_button_bar_alone_stands_upright() {
+        let tall = cover(CoverKind::Keyboard, 100.0, 780.0);
+        assert!(!tall.is_upright(), "taller than wide, and still flat");
+        assert!(!cover(CoverKind::ButtonBar, 732.0, 780.0).is_upright());
+        assert!(cover(CoverKind::ButtonBar, 0.0, 780.0).is_upright());
     }
 
     #[test]

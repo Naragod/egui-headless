@@ -133,12 +133,13 @@ fn a_flag_names_three_and_counts_the_rest() {
 fn words_count_under_the_status_bar_alone() {
     let s = under(&bars(), |ui| {
         put_label(ui, at(40.0, 2.0, 80.0, 20.0), Label::new("Title"));
+        put_label(ui, at(140.0, 2.0, 80.0, 20.0), Label::new("9:41"));
         put_label(ui, at(40.0, 750.0, 80.0, 20.0), Label::new("Footer"));
     });
     assert_eq!(
         flagged(&s),
         [
-            "status bar covers 1 row: label \"Title\". Scroll it clear, or keep the page out from under it"
+            "status bar covers 1 row: label \"Title\", label \"9:41\". Scroll it clear, or keep the page out from under it"
         ]
     );
 }
