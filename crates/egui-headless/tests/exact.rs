@@ -60,6 +60,11 @@ impl Shot {
         }
     }
 
+    /// Pixels per point.
+    fn scale(&self) -> f32 {
+        self.scene.pixels_per_point
+    }
+
     /// Which leaves the scene lists: a text run, a fill, or an outlined box.
     fn listed(&self) -> Vec<bool> {
         let s = &self.scene;
@@ -141,17 +146,19 @@ impl Gpu {
 }
 
 // ---------------------------------------------------------------------------------------
-// Pixels: the frames here draw at one pixel a point, so a pixel is a point box.
+// Pixels, each as the box it fills in points.
 
 /// Which pixels of a picture something holds.
 struct Mask {
     width: u32,
     height: u32,
+    /// Pixels per point.
+    scale: f32,
     on: Vec<bool>,
 }
 
 impl Mask {
-    fn from_fn(a: &RgbaImage, f: impl Fn(&[u8], usize) -> bool) -> Self {
+    fn from_fn(scale: f32, a: &RgbaImage, f: impl Fn(&[u8], usize) -> bool) -> Self {
         let on = a
             .as_raw()
             .as_chunks::<4>()
@@ -163,19 +170,20 @@ impl Mask {
         Self {
             width: a.width(),
             height: a.height(),
+            scale,
             on,
         }
     }
 
     /// Pixels where two pictures differ.
-    fn differing(a: &RgbaImage, b: &RgbaImage) -> Self {
+    fn differing(scale: f32, a: &RgbaImage, b: &RgbaImage) -> Self {
         let b = b.as_raw();
-        Self::from_fn(a, |p, i| p[..] != b[i * 4..i * 4 + 4])
+        Self::from_fn(scale, a, |p, i| p[..] != b[i * 4..i * 4 + 4])
     }
 
     /// Pixels anything is drawn on.
-    fn inked(a: &RgbaImage) -> Self {
-        Self::from_fn(a, |p, _| p[3] > 0)
+    fn inked(scale: f32, a: &RgbaImage) -> Self {
+        Self::from_fn(scale, a, |p, _| p[3] > 0)
     }
 
     fn count(&self) -> usize {
@@ -194,6 +202,7 @@ impl Mask {
 
     /// The box of the pixels held whose middles lie in `area`; `Rect::NOTHING` for none.
     fn bounds_in(&self, area: Rect) -> Rect {
+        let area = area * self.scale;
         let x0 = area.min.x.max(0.0).round() as u32;
         let y0 = area.min.y.max(0.0).round() as u32;
         let x1 = (area.max.x.round() as u32).min(self.width);
@@ -202,7 +211,7 @@ impl Mask {
         for y in y0..y1 {
             for x in x0..x1 {
                 if self.on[(y * self.width + x) as usize] {
-                    out = out.union(pixel_box(x, y));
+                    out = out.union(self.pixel_box(x, y));
                 }
             }
         }
@@ -211,28 +220,28 @@ impl Mask {
 
     fn bounds(&self) -> Rect {
         self.pixels()
-            .fold(Rect::NOTHING, |r, (x, y)| r.union(pixel_box(x, y)))
+            .fold(Rect::NOTHING, |r, (x, y)| r.union(self.pixel_box(x, y)))
+    }
+
+    fn pixel_box(&self, x: u32, y: u32) -> Rect {
+        Rect::from_min_size(egui::pos2(x as f32, y as f32), Vec2::splat(1.0)) / self.scale
     }
 
     /// The pixels held whose middles lie in none of `boxes`.
     fn outside(&self, boxes: &[Rect]) -> Mask {
         let mut out = Mask {
             width: self.width,
-            height: self.height,
             on: self.on.clone(),
+            ..*self
         };
         for (x, y) in self.pixels() {
-            let mid = pixel_box(x, y).center();
+            let mid = self.pixel_box(x, y).center();
             if boxes.iter().any(|b| b.contains(mid)) {
                 out.on[(y * self.width + x) as usize] = false;
             }
         }
         out
     }
-}
-
-fn pixel_box(x: u32, y: u32) -> Rect {
-    Rect::from_min_size(egui::pos2(x as f32, y as f32), Vec2::splat(1.0))
 }
 
 fn dump(shot: &Shot, kind: &str, img: &RgbaImage) {
@@ -267,7 +276,7 @@ fn paint_is_accounted_for(gpu: &mut Gpu, shot: &Shot, full: &RgbaImage) -> Vec<S
     }
     let redrawn = gpu.draw(shot, explained);
     dump(shot, "explained", &redrawn);
-    let diff = Mask::differing(full, &redrawn);
+    let diff = Mask::differing(shot.scale(), full, &redrawn);
     if diff.count() == 0 {
         return out;
     }
@@ -299,7 +308,7 @@ fn text_ink_matches_runs(gpu: &mut Gpu, shot: &Shot, full: &RgbaImage) -> Vec<St
     for t in &s.texts {
         is_text[t.order - 1] = true;
     }
-    let ink = Mask::differing(full, &gpu.draw(shot, |i| !is_text[i]));
+    let ink = Mask::differing(shot.scale(), full, &gpu.draw(shot, |i| !is_text[i]));
     let shown: Vec<&scene::TextRun> = s.texts.iter().filter(|t| !run_is_hidden(s, t)).collect();
     let boxes: Vec<Rect> = shown
         .iter()
@@ -340,7 +349,7 @@ fn hidden_runs_draw_nothing(gpu: &mut Gpu, shot: &Shot) -> Vec<String> {
     if !hidden.contains(&true) {
         return Vec::new();
     }
-    let ink = Mask::inked(&gpu.draw(shot, |i| hidden[i]));
+    let ink = Mask::inked(shot.scale(), &gpu.draw(shot, |i| hidden[i]));
     match ink.count() {
         0 => Vec::new(),
         n => vec![format!(
@@ -404,7 +413,7 @@ fn widget_paint_fits_its_box(gpu: &mut Gpu, shot: &Shot) -> Vec<String> {
         for leaf in group.iter().flat_map(|(_, l)| l) {
             keep[*leaf] = true;
         }
-        let ink = Mask::inked(&gpu.draw(shot, |i| keep[i]));
+        let ink = Mask::inked(shot.scale(), &gpu.draw(shot, |i| keep[i]));
         let reaches: Vec<Rect> = group
             .iter()
             .map(|(w, _)| s.widgets[*w].shown.expand(REACH))
@@ -421,7 +430,7 @@ fn widget_paint_fits_its_box(gpu: &mut Gpu, shot: &Shot) -> Vec<String> {
         for (w, _) in &group {
             let w = &s.widgets[*w];
             let drawn = ink.bounds_in(w.shown.expand(REACH));
-            if drawn == Rect::NOTHING || (fits(w.shown, drawn) && spans(w, drawn)) {
+            if drawn == Rect::NOTHING || (fits(w.shown, drawn, shot.scale()) && spans(w, drawn)) {
                 continue;
             }
             out.push(format!(
@@ -434,8 +443,8 @@ fn widget_paint_fits_its_box(gpu: &mut Gpu, shot: &Shot) -> Vec<String> {
 }
 
 /// The paint's pixels all have their middles within [`SLACK`] of the box.
-fn fits(shown: Rect, drawn: Rect) -> bool {
-    let inner = drawn.shrink(0.5);
+fn fits(shown: Rect, drawn: Rect, scale: f32) -> bool {
+    let inner = drawn.shrink(0.5 / scale);
     shown.expand(SLACK).contains_rect(inner)
 }
 
@@ -554,7 +563,7 @@ fn inkless_paint_draws_nothing(gpu: &mut Gpu, shot: &Shot) -> Vec<String> {
     if !inkless.contains(&true) {
         return Vec::new();
     }
-    let ink = Mask::inked(&gpu.draw(shot, |i| inkless[i]));
+    let ink = Mask::inked(shot.scale(), &gpu.draw(shot, |i| inkless[i]));
     match ink.count() {
         0 => Vec::new(),
         n => vec![format!(
@@ -621,6 +630,7 @@ struct Driver<'a, A: FnMut(&mut egui::Ui)> {
     gpu: &'a mut Gpu,
     app: A,
     size: Vec2,
+    scale: f32,
     time: f64,
     out: egui::FullOutput,
     tree: Option<accesskit::TreeUpdate>,
@@ -636,6 +646,7 @@ impl<'a, A: FnMut(&mut egui::Ui)> Driver<'a, A> {
             gpu,
             app,
             size,
+            scale: 1.0,
             time: 0.0,
             out: egui::FullOutput::default(),
             tree: None,
@@ -645,12 +656,14 @@ impl<'a, A: FnMut(&mut egui::Ui)> Driver<'a, A> {
 
     /// One frame with `events`, a tenth of a second after the last.
     fn pass(&mut self, events: Vec<Event>) {
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
         };
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.native_pixels_per_point = Some(self.scale);
         self.time += 0.1;
         let mut out = self.ctx.run_ui(input, &mut self.app);
         self.gpu.0.handle_delta(&mut out.textures_delta);
@@ -724,15 +737,15 @@ impl<'a, A: FnMut(&mut egui::Ui)> Driver<'a, A> {
 /// Long Spanish words, the longest a translated task name runs to.
 const LONG_WORDS: &str = "Llamar al banco para reclamar la comisión extraordinaria de la tarjeta";
 
-fn demo_shots(gpu: &mut Gpu) -> Vec<String> {
+fn demo_shots(gpu: &mut Gpu, scale: f32) -> Vec<String> {
     let size = egui::vec2(640.0, 480.0);
     [0, 5, 40]
         .into_iter()
-        .flat_map(|tasks| demo_case(gpu, size, tasks))
+        .flat_map(|tasks| demo_case(gpu, size, scale, tasks))
         .collect()
 }
 
-fn demo_case(gpu: &mut Gpu, size: Vec2, tasks: usize) -> Vec<String> {
+fn demo_case(gpu: &mut Gpu, size: Vec2, scale: f32, tasks: usize) -> Vec<String> {
     let mut demo = app::Demo::default();
     demo.seed(tasks);
     let mut frame = eframe::Frame::_new_kittest();
@@ -742,6 +755,7 @@ fn demo_case(gpu: &mut Gpu, size: Vec2, tasks: usize) -> Vec<String> {
     let mut d = Driver::new(gpu, ctx, size, |ui: &mut egui::Ui| {
         eframe::App::ui(&mut demo, ui, &mut frame)
     });
+    d.scale = scale;
     d.settle();
     let mut found = check_driver(&mut d, &format!("demo {tasks}"), bg);
     match tasks {
@@ -1058,11 +1072,29 @@ fn zoo_scenes_account_for_every_pixel() {
     assert_exact(&found);
 }
 
+fn demo_is_exact_at(scale: f32) {
+    assert_exact(&demo_shots(&mut Gpu::new(), scale));
+}
+
 #[test]
 fn the_demo_scene_accounts_for_every_pixel() {
-    let mut gpu = Gpu::new();
-    let found = demo_shots(&mut gpu);
-    assert_exact(&found);
+    demo_is_exact_at(1.0);
+}
+
+// The scales Windows laptops run at.
+#[test]
+fn the_demo_scene_accounts_for_every_pixel_at_125_percent() {
+    demo_is_exact_at(1.25);
+}
+
+#[test]
+fn the_demo_scene_accounts_for_every_pixel_at_150_percent() {
+    demo_is_exact_at(1.5);
+}
+
+#[test]
+fn the_demo_scene_accounts_for_every_pixel_at_175_percent() {
+    demo_is_exact_at(1.75);
 }
 
 #[test]
