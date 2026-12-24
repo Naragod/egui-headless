@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{File, Permissions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -215,8 +215,9 @@ impl App {
             return State::Exited(format!("refused: {why}"));
         }
         if !self.alive() {
-            // A stop ends the app however it ran; an old panic line in its log is history.
-            let panic = match self.stopped.load(Ordering::Relaxed) {
+            // After a stop or a clean exit, an old panic line in its log is history.
+            let clean = self.exit_status().is_some_and(|exit| exit.success());
+            let panic = match clean || self.stopped.load(Ordering::Relaxed) {
                 true => None,
                 false => self.panic_text(),
             };
@@ -243,15 +244,24 @@ impl App {
         if self.stopped.load(Ordering::Relaxed) {
             return "stopped".into();
         }
-        match self
-            .launch
-            .as_ref()
-            .and_then(Launch::exit_status)
-            .and_then(|s| s.code())
-        {
-            Some(code) => format!("exit code {code}"),
-            None => "gone".into(),
+        let Some(exit) = self.exit_status() else {
+            return "gone".into();
+        };
+        match (exit.code(), exit.signal()) {
+            (Some(code), _) => format!("exit code {code}"),
+            (None, Some(signal)) => format!("signal {signal}"),
+            (None, None) => "gone".into(),
         }
+    }
+
+    fn exit_status(&self) -> Option<ExitStatus> {
+        self.launch.as_ref()?.exit_status()
+    }
+
+    fn building_secs(&self) -> u64 {
+        self.launch
+            .as_ref()
+            .map_or(0, |l| l.started.elapsed().as_secs())
     }
 
     fn panic_text(&self) -> Option<String> {
@@ -278,12 +288,7 @@ impl App {
 
     fn state_label(&self) -> String {
         match self.state() {
-            State::Building => format!(
-                "building {} s",
-                self.launch
-                    .as_ref()
-                    .map_or(0, |l| l.started.elapsed().as_secs())
-            ),
+            State::Building => format!("building {} s", self.building_secs()),
             State::Ready => "ready".into(),
             State::Blocked => "blocked (a modal or long task holds the UI thread)".into(),
             State::Exited(why) => format!("exited ({why})"),
@@ -804,10 +809,7 @@ async fn ready_text(app: &App) -> Result<String, Fail> {
 }
 
 fn building_text(app: &App) -> String {
-    let secs = app
-        .launch
-        .as_ref()
-        .map_or(0, |l| l.started.elapsed().as_secs());
+    let secs = app.building_secs();
     format!(
         "building: {} has run {secs} s with no ready file yet (a first cargo build takes minutes). Call app_start again with the same arguments to keep waiting.\n{}",
         app.name,
