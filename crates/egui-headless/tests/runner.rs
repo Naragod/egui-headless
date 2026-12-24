@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::probe::{FRAME_MS_ENV, MIN_SIZE_ENV, RELEASE_ENV};
+use common::probe::{BUILD_MS_ENV, FRAME_MS_ENV, IMAGE_AT, MIN_SIZE_ENV, RELEASE_ENV};
 use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table, with};
 use egui_headless::protocol::{ErrorKind, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
@@ -184,6 +184,27 @@ fn the_app_exits_when_stdin_closes() {
         .expect("the app ended");
     assert!(status.success(), "{status}");
     assert!(app.stderr().contains("stdin closed"), "{}", app.stderr());
+}
+
+#[test]
+fn an_app_still_building_exits_when_stdin_closes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = common::command("probe", dir.path(), &[(BUILD_MS_ENV, "15000")])
+        .spawn()
+        .expect("spawn");
+    drop(child.stdin.take());
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut status = None;
+    while status.is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        status = child.try_wait().expect("wait");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        status.is_some_and(|s| s.success()),
+        "the app outlived its stdin"
+    );
 }
 
 #[test]
@@ -409,6 +430,40 @@ fn a_click_on_a_list_ref_lands_on_its_own_room_or_is_refused() {
 }
 
 #[test]
+fn a_scroll_or_a_drop_on_a_list_lands_whatever_row_takes_its_clicks() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let list = c.ref_of("list", "Full list");
+    c.ok(json!({ "op": "scroll", "target": by_ref(&list), "delta": [0.0, -30.0] }));
+    c.ok(json!({ "op": "drag", "from": at(700.0, 700.0), "to": by_ref(&list) }));
+}
+
+/// The colour of a saved picture where the probe draws its image.
+fn colour_at_the_image(c: &mut Client, dir: &Path) -> [u8; 4] {
+    let path = dir.join("image.png");
+    c.ok(json!({ "op": "screenshot", "path": path }));
+    let picture = image::open(&path).expect("a picture").to_rgba8();
+    picture.get_pixel(IMAGE_AT.x as u32, IMAGE_AT.y as u32).0
+}
+
+#[test]
+fn a_picture_shows_an_image_dropped_in_the_frame_that_drew_it() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    c.command("image", json!({ "side": 100 }));
+    assert_eq!(colour_at_the_image(&mut c, &app.dir()), [255, 0, 0, 255]);
+}
+
+#[test]
+fn an_image_as_wide_as_the_gpu_takes_loads() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    // Past the 2,048 px egui allows until it is told the GPU's own limit.
+    c.command("image", json!({ "side": 4000 }));
+    assert_eq!(colour_at_the_image(&mut c, &app.dir()), [255, 0, 0, 255]);
+}
+
+#[test]
 fn a_hover_reaches_the_widget_and_its_cursor_shows() {
     let app = App::start("probe");
     let mut c = app.client();
@@ -514,7 +569,7 @@ fn window_size(c: &mut Client) -> String {
 }
 
 #[test]
-fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
+fn a_resize_keeps_to_the_apps_window_limits_and_says_so() {
     let app = App::start_with("probe", &[(SIZE_ENV, "200x100"), (MIN_SIZE_ENV, "300x200")]);
     let mut c = app.client();
     assert_eq!(
@@ -545,6 +600,17 @@ fn a_resize_keeps_to_the_apps_smallest_window_and_says_so() {
         "a zero minimum lifts the limit: {reply}"
     );
     assert_eq!(window_size(&mut c), "400x300 pt @1x");
+    c.command("max_size", json!({ "width": 350.0, "height": 900.0 }));
+    assert_eq!(
+        window_size(&mut c),
+        "350x300 pt @1x",
+        "a window shrinks to a new maximum"
+    );
+    let reply = c
+        .ok(json!({ "op": "resize", "width": 500.0, "height": 400.0 }))
+        .text;
+    assert!(reply.contains("largest"), "{reply}");
+    assert_eq!(window_size(&mut c), "350x400 pt @1x");
 }
 
 #[test]
