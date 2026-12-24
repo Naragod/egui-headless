@@ -369,6 +369,22 @@ impl<A: eframe::App> Runner<A> {
                 self.long_enough(id, start, end)?;
                 Ok(self.swipe(id, (start, end), rest, &frames_at, observe, max_ms))
             }
+            Request::Pinch {
+                target,
+                scale,
+                observe,
+                max_ms,
+            } => {
+                let center = self.locate(id, &target)?;
+                let on = match &target {
+                    Target::Ref(r) => self.resolve(id, r)?.shown,
+                    Target::Point(_) => self.window(),
+                };
+                let reach = finger::pinch_reach(center, on, self.window(), scale)
+                    .map_err(|e| bad_request(id, e))?;
+                self.land(finger::pinch_at(center, reach.0)[0]);
+                Ok(self.act(id, finger::pinch(center, reach), observe, max_ms))
+            }
             Request::DropFiles {
                 paths,
                 at,

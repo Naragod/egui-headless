@@ -180,6 +180,8 @@ pub const MAX_HOVERS: usize = 60;
 
 /// How long a `Hold` that names no `ms` lasts: past egui's long press, 800 ms.
 pub const DEFAULT_HOLD_MS: u64 = 1000;
+/// The least and the most one `Pinch` may zoom by.
+pub const PINCH_SCALES: std::ops::RangeInclusive<f32> = 0.1..=10.0;
 /// The longest a `Hold` may last.
 pub const MAX_HOLD_MS: u64 = 10_000;
 
@@ -316,6 +318,16 @@ pub enum Request {
         #[serde(default)]
         observe: Observe,
         #[serde(default = "default_swipe_max_ms")]
+        max_ms: u64,
+    },
+    /// Two fingers down around the target, moved apart or together so the zoom they make comes
+    /// to `scale`, then up: above 1 spreads, below 1 closes.
+    Pinch {
+        target: Target,
+        scale: f32,
+        #[serde(default)]
+        observe: Observe,
+        #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
     /// Click the target to focus it, or tap it where a finger points, move the caret to the end of what it holds, then type.
@@ -537,6 +549,8 @@ mod tests {
         assert!(
             matches!(swipe, Request::Swipe { from, delta, max_ms: 5000, .. } if from == point && delta == Some([0.5, -15.0]))
         );
+        let pinch = parse(r#""op":"pinch","target":{"point":[80.5,320.25]},"scale":1.5"#);
+        assert!(matches!(pinch, Request::Pinch { target, scale: 1.5, .. } if target == point));
         let scene = parse(r#""op":"scene","region":[0.5,1.5,100.25,40.75]"#);
         assert!(
             matches!(scene, Request::Scene { region: Some(r), .. } if r == [0.5, 1.5, 100.25, 40.75])
