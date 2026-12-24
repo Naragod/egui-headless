@@ -413,7 +413,7 @@ Edges within 1 pt share a line. A near miss is an edge that 1 or 2 boxes share, 
 
 ## Pictures
 
-`ui_screenshot` takes `region`, `[x, y, width, height]` in points, for the part you need, and `scale`, like `0.5` for half the width and height. A picture costs about its pixels over 750 in tokens: the whole 1280x780 window about 1,300, a 300x200 card about 80. `path` saves it, and makes the folders it names, with no image tokens.
+`ui_screenshot` takes `region`, `[x, y, width, height]` in points, for the part you need, and `scale`, at most 4, like `0.5` for half the width and height. A picture costs about its pixels over 750 in tokens: the whole 1280x780 window about 1,300, a 300x200 card about 80. `path` saves it, and makes the folders it names, with no image tokens.
 
 ## Errors
 
@@ -432,7 +432,11 @@ Every failed call starts with a kind, then words. The words say what happened an
 | `building` | The app has not written its ready file yet | Call `app_start` again with the same arguments |
 | `exited` | The app quit. The words hold the end of its stderr | Read the stderr; fix the command or the build |
 | `panicked` | The app panicked. The words hold the panic | Read the panic; `app_log` has more |
-| `refused` | The app's ready file is bad or from another version, or the app is too old to take a `surface` | Rebuild the app and the server from the same version |
+| `refused` | The app's ready file is from another version, or the app is too old to take a `surface` | Rebuild the app and the server from the same version |
+| `bad_ready` | The app's ready file is missing or does not read as one | Check the path given to `app_attach` |
+| `spawn_failed` | The command could not start | Fix `command`, `args`, or `cwd` |
+| `name_taken` | Another call started or attached an app by this name at the same time | `app_list`, then start again or pick another `app` name |
+| `no_reply` | The app gave no answer in time. The request may still run | Do not send it again; `ui_scene` shows what it did |
 | `bad_token` | Wrong token on the wire | Read the token from the ready file again |
 | `io` | The connection broke, or a picture could not be saved | `app_list` to see the state; start the app again. When the words say a hold ran, do not send it again |
 
@@ -452,7 +456,7 @@ Each action and read waits for the screen to settle, up to `max_ms` (default 150
 - **Colors and icons.** The scene names text and controls, not how they look, other than the contrast flag.
 - **Extra windows.** They draw inside the main window.
 - **Loading images.** They show as blank.
-- **Retina wrapping.** Text wraps as on a 1x screen.
+- **Retina wrapping.** On a 1x run, text wraps as on a 1x screen. `phone` and `tablet` runs use their own scale.
 - **glow apps.** `egui-headless` draws with wgpu. Apps that rely on the glow renderer wait for a later release.
 
 When the scene cannot answer, take a picture. `ui_screenshot` returns the image. `ui_screenshot {"path": "shot.png"}` saves it instead and costs no image tokens.
@@ -485,12 +489,12 @@ Tips:
 
 - An app that follows the system's light or dark mode sees dark. Pass `"env": {"EGUI_HEADLESS_THEME": "light"}` to `app_start` to change that.
 - `app_log` reads stdout, stderr, and the app's own records: panics, links it opened, text it copied.
-- `ui_drag {"from": "w3f9ak2", "to": [400, 120], "frames_at": [0.25, 0.5]}` stops at those parts of the way with the button down. The reply holds a diff for each stop, then one for the end.
+- `ui_drag {"from": "w3f9ak2", "to": [400, 120], "frames_at": [0.25, 0.5]}` stops at those parts of the way, 8 at most, with the button down. The reply holds a diff for each stop, then one for the end.
 - `ui_resize` keeps to the smallest and largest window the app allows. The reply's first line says when the window took another size than the one you asked for.
 - `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
 - `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
 - Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.
-- `app_start` waits up to `wait_s` seconds (default 45). A first `cargo run` can take longer; then it returns `building`.
+- `app_start` waits up to `wait_s` seconds (default 45, at most 600). A first `cargo run` can take longer; then it returns `building`.
 - `ui_find` ignores case, reads any run of spaces or line breaks as one space, and skips marks that draw nothing.
 - Links the app opens go to the log. Your browser stays shut.
 - When the app stops, its `main` returns as it would after a window closes. eframe's `save` and `on_exit` do not run.
@@ -538,7 +542,7 @@ The demo has planted faults to find:
 The repo's own end-to-end test drives the demo through the MCP server:
 
 ```sh
-EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored demo
+cargo test -p egui-headless-mcp --test e2e -- --ignored demo
 ```
 
 ## Without an MCP client
@@ -563,11 +567,22 @@ Each answer is one line with the same `id`. The text is in `result.content[0].te
 EGUI_HEADLESS=1 EGUI_HEADLESS_READY=/tmp/demo-ready.json EGUI_HEADLESS_SIZE=640x480 cargo run --example demo
 ```
 
-`EGUI_HEADLESS_SURFACE=phone` names a surface. Keep the app's stdin open; it quits when stdin closes. Once the port is open, the app writes the ready file:
+`EGUI_HEADLESS_SURFACE=phone` names a surface. On macOS and Linux, an app whose stdin is a pipe quits when the pipe closes, so keep it open. Once the port is open, the app writes the ready file:
 
 ```json
 {"egui_headless":1,"addr":"127.0.0.1:61234","token":"c767fc6fa79e1683c6c33cce30b42fb8","pid":79219,"app":"demo"}
 ```
+
+These settings work on any app you start, through `env` on `app_start` or your shell:
+
+| Variable | What it sets |
+|---|---|
+| `EGUI_HEADLESS_SIZE` | The window in points, like `1280x800` |
+| `EGUI_HEADLESS_SURFACE` | `phone`, `tablet`, `mac`, or `windows` |
+| `EGUI_HEADLESS_PIXELS_PER_POINT` | The screen's scale, 0.25 to 8; `2` is a Retina screen |
+| `EGUI_HEADLESS_THEME` | The system theme the app sees: `light` or `dark` |
+| `EGUI_HEADLESS_ADDR` | Where the app listens, like `127.0.0.1:7878`; this machine alone |
+| `EGUI_HEADLESS_TOKEN` | The token each request must carry; a random one if unset |
 
 Connect to `addr` over TCP. Send one JSON line per request, with the token, an `id`, and an `op`. Each answer is one line with the same `id`:
 
