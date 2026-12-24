@@ -8,3 +8,9 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [[profile.ci.overrides]]
 filter = "test(pictures_come_from_a_named_renderer) | test(start_and_call_overhead_stay_small)"
 success-output = "final"
+
+# These flick a list, and egui reads no speed when a busy machine draws too few frames, so
+# nothing runs beside them.
+[[profile.ci.overrides]]
+filter = "binary(touch) & (test(the_first_swipe_of_a_run_moves_no_list_and_says_so) | test(a_swipe_cut_short_reads_as_moving))"
+threads-required = "num-test-threads"
