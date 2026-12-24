@@ -152,6 +152,7 @@ impl<A: eframe::App> Runner<A> {
         let (before, s) = self.hand_over(settled);
         let changed = scene::diff(before, &s);
         let shown = path.map(|path| (path, self.last_output.clone()));
+        self.holds_picture = shown.is_some();
         let lift = finger::up(finger::FIRST, at);
         self.queue.push_back(FrameInput::events(lift));
         self.play();
@@ -163,7 +164,9 @@ impl<A: eframe::App> Runner<A> {
         let end = self.act(id, Vec::new(), observe, max_ms);
         let picture = shown
             .map(|(path, output)| self.save_held(id, path, &output))
-            .transpose()?;
+            .transpose();
+        self.holds_picture = false;
+        let picture = picture?;
         let note = format!(
             "while held {ms} ms at {:.0},{:.0}:\n{changed}{}{}after the lift:",
             at.x,

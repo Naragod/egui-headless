@@ -37,14 +37,17 @@ impl<A: eframe::App> Runner<A> {
         self.last_output = out;
     }
 
-    /// Hands the frame's textures to the renderer. The ones it frees stay until the next frame,
-    /// as egui frees them after painting and a picture paints this frame later.
+    /// Hands the frame's textures to the renderer. The ones it lets go of are freed a frame
+    /// later, or once a held picture is drawn: egui frees them after painting, and a picture
+    /// paints this frame later.
     fn take_textures(&mut self, delta: &mut egui::TexturesDelta) {
-        self.renderer
-            .handle_delta(&mut self.last_output.textures_delta);
-        let freed = std::mem::take(&mut delta.free);
+        if !self.holds_picture {
+            let mut old = egui::TexturesDelta::default();
+            old.free.extend(self.let_go.drain(..));
+            self.renderer.handle_delta(&mut old);
+        }
+        self.let_go.extend(delta.free.drain());
         self.renderer.handle_delta(delta);
-        delta.free = freed;
     }
 
     /// Notes when the pointer last moved and what moved it, for tooltips and for typing.

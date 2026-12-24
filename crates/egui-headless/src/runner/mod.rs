@@ -63,6 +63,10 @@ pub(crate) struct Runner<A> {
     queue: VecDeque<FrameInput>,
     /// The last frame's output, kept for pictures.
     last_output: egui::FullOutput,
+    /// Textures the app let go of that a picture of its last frame may still show.
+    let_go: Vec<egui::TextureId>,
+    /// A held frame's picture is still to be drawn, so nothing in `let_go` is freed yet.
+    holds_picture: bool,
     /// The last full AccessKit tree; a frame may send none.
     tree: Option<accesskit::TreeUpdate>,
     /// The scene of the last frame, header empty.
@@ -154,6 +158,8 @@ impl<A: eframe::App> Runner<A> {
             deadline,
             queue: VecDeque::new(),
             last_output: egui::FullOutput::default(),
+            let_go: Vec::new(),
+            holds_picture: false,
             tree: None,
             latest: Scene::default(),
             last_read: Scene::default(),
