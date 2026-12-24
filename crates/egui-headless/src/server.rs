@@ -1,11 +1,9 @@
 //! The loopback server: one `Envelope` per line in, one `Reply` per line out, a token on
 //! every request, and a watchdog that answers when the app's own code holds the UI thread.
 
+use crate::check::check;
 use crate::journal::{self, Journal};
-use crate::protocol::{
-    Envelope, ErrorKind, MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PINCH_SCALES, PROTOCOL_VERSION,
-    Ready, Reply, Request, Surface,
-};
+use crate::protocol::{Envelope, ErrorKind, PROTOCOL_VERSION, Ready, Reply, Request, Surface};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read as _, Write};
@@ -22,7 +20,7 @@ const BLOCKED_AFTER: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(50);
 /// The longest request line; a longer one is refused before its token is read.
 const MAX_LINE: u64 = 16 * 1024 * 1024;
-/// How long a connection may go without a line that carries the token.
+/// How long one read may wait while the peer has sent no line that carries the token.
 const UNTRUSTED_WAIT: Duration = Duration::from_secs(30);
 /// How long the accept loop rests after a failed accept, such as when file handles run out.
 const ACCEPT_REST: Duration = Duration::from_millis(50);
@@ -286,14 +284,6 @@ fn send(writer: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
     writeln!(writer, "{text}")
 }
 
-/// One request line to one reply. Info and Log answer here, so they work while the UI is held.
-#[cfg(test)]
-fn answer(line: &str, token: &str, tx: &Sender<Msg>, shared: &Shared) -> Reply {
-    envelope(line, token)
-        .map(|(id, request)| dispatch(id, request, tx, shared))
-        .unwrap_or_else(|refused| refused)
-}
-
 /// The id and request of a line that parses and carries the token.
 fn envelope(line: &str, token: &str) -> Result<(u64, Request), Reply> {
     let Envelope {
@@ -317,6 +307,7 @@ fn envelope(line: &str, token: &str) -> Result<(u64, Request), Reply> {
     Ok((id, request))
 }
 
+/// Info and Log answer here, so they work while the UI is held.
 fn dispatch(id: u64, request: Request, tx: &Sender<Msg>, shared: &Shared) -> Reply {
     if let Err(e) = check(&request) {
         return Reply::err(id, ErrorKind::BadRequest, e);
@@ -326,113 +317,6 @@ fn dispatch(id: u64, request: Request, tx: &Sender<Msg>, shared: &Shared) -> Rep
         Request::Log { since } => journal::log_reply(id, &shared.journal, since),
         request => forward(id, request, tx, shared),
     }
-}
-
-/// Refuses numbers no request may carry, before the UI thread sees them.
-pub(crate) fn check(request: &Request) -> Result<(), String> {
-    let max_ms = match request {
-        Request::Scene { max_ms, .. }
-        | Request::Click { max_ms, .. }
-        | Request::Tap { max_ms, .. }
-        | Request::Hold { max_ms, .. }
-        | Request::Hover { max_ms, .. }
-        | Request::HoverMany { max_ms, .. }
-        | Request::TypeText { max_ms, .. }
-        | Request::PressKey { max_ms, .. }
-        | Request::Scroll { max_ms, .. }
-        | Request::Drag { max_ms, .. }
-        | Request::Swipe { max_ms, .. }
-        | Request::Pinch { max_ms, .. }
-        | Request::DropFiles { max_ms, .. }
-        | Request::Changes { max_ms }
-        | Request::WaitFor { max_ms, .. }
-        | Request::Command { max_ms, .. } => *max_ms,
-        Request::Info
-        | Request::Edges { .. }
-        | Request::Find { .. }
-        | Request::SetClipboard { .. }
-        | Request::Resize { .. }
-        | Request::Screenshot { .. }
-        | Request::Log { .. } => 0,
-    };
-    if max_ms > MAX_WAIT_MS {
-        return Err(format!(
-            "max_ms may be at most {MAX_WAIT_MS}; got {max_ms}. Call again to wait longer."
-        ));
-    }
-    if let Request::Scroll { delta, .. } = request
-        && !delta.iter().all(|d| d.is_finite())
-    {
-        return Err(format!("scroll delta must be finite; got {delta:?}"));
-    }
-    if let Request::Drag { frames_at, .. } = request {
-        check_stops(frames_at)?;
-    }
-    if let Request::Swipe {
-        to,
-        delta,
-        rest,
-        frames_at,
-        ..
-    } = request
-    {
-        check_swipe(to.is_some(), *delta, *rest, frames_at)?;
-    }
-    if let Request::HoverMany { targets, .. } = request {
-        check_hovers(targets.len())?;
-    }
-    if let Request::Pinch { scale, .. } = request
-        && (!PINCH_SCALES.contains(scale) || *scale == 1.0)
-    {
-        let (least, most) = (PINCH_SCALES.start(), PINCH_SCALES.end());
-        return Err(format!(
-            "scale takes {least} to {most}, above 1 to spread and below 1 to close; got {scale}"
-        ));
-    }
-    if let Request::Hold { ms, .. } = request
-        && !(1..=MAX_HOLD_MS).contains(ms)
-    {
-        return Err(format!("ms takes 1 to {MAX_HOLD_MS}; got {ms}"));
-    }
-    Ok(())
-}
-
-fn check_hovers(count: usize) -> Result<(), String> {
-    if count == 0 || count > MAX_HOVERS {
-        return Err(format!(
-            "targets takes 1 to {MAX_HOVERS} refs or points; got {count}"
-        ));
-    }
-    Ok(())
-}
-
-/// A swipe ends in one place, moves, and stops on the way only when it rests at the end.
-fn check_swipe(to: bool, delta: Option<[f32; 2]>, rest: bool, stops: &[f32]) -> Result<(), String> {
-    if to == delta.is_some() {
-        return Err("a swipe takes to, or dx and dy, not both".into());
-    }
-    if let Some(by) = delta.filter(|by| !by.iter().all(|d| d.is_finite()) || *by == [0.0, 0.0]) {
-        return Err(format!(
-            "a swipe must move by finite dx and dy, not both 0; got {by:?}"
-        ));
-    }
-    if !stops.is_empty() && !rest {
-        return Err("frames_at rests the finger at each stop, so it takes rest: true".into());
-    }
-    check_stops(stops)
-}
-
-/// The most stops one drag may make.
-const MAX_STOPS: usize = 8;
-
-fn check_stops(stops: &[f32]) -> Result<(), String> {
-    let inside = stops.iter().all(|f| *f > 0.0 && *f < 1.0);
-    if !inside || stops.len() > MAX_STOPS {
-        return Err(format!(
-            "frames_at takes at most {MAX_STOPS} fractions, each between 0 and 1 and not either; got {stops:?}"
-        ));
-    }
-    Ok(())
 }
 
 /// The `id` of a line that failed to parse, if it has one, so the reply still pairs up.
@@ -520,6 +404,7 @@ fn ui_blocked(id: u64, held: Duration, last_scene: u64, fate: Fate) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{MAX_HOVERS, MAX_WAIT_MS};
     use std::sync::atomic::AtomicBool;
 
     fn shared() -> Shared {
@@ -528,6 +413,13 @@ mod tests {
             commands: vec![("seed".into(), "Add tasks".into())],
             surface: None,
         })
+    }
+
+    /// One request line to one reply.
+    fn answer(line: &str, token: &str, tx: &Sender<Msg>, shared: &Shared) -> Reply {
+        envelope(line, token)
+            .map(|(id, request)| dispatch(id, request, tx, shared))
+            .unwrap_or_else(|refused| refused)
     }
 
     #[test]
