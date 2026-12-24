@@ -107,6 +107,8 @@ pub(crate) struct Runner<A> {
 /// What one request's frames showed, for its reply.
 #[derive(Default)]
 struct Turn {
+    /// The scene right before an act whose reply is a diff.
+    before: Option<Scene>,
     /// A frame's rows read unlike those of the frame before it.
     changed: bool,
     /// The app copied something, opened a link, or sent its window a command.
@@ -228,8 +230,11 @@ impl<A: eframe::App> Runner<A> {
     /// goes back, so the next diff still runs from the last scene the agent saw.
     fn answer(&mut self, id: u64, request: Request, reply: &Sender<Reply>) {
         self.handovers.clear();
-        self.turn = Turn::default();
         let sent = sent::act(&request);
+        self.turn = Turn {
+            before: sent.is_some().then(|| self.latest.clone()),
+            ..Turn::default()
+        };
         let answer = self
             .handle(id, request)
             .map(|reply| match &sent {
@@ -276,8 +281,12 @@ impl<A: eframe::App> Runner<A> {
     /// The reply to an act, saying so when nothing came of it.
     fn told(&self, reply: Reply, sent: &Sent) -> Reply {
         let settled = reply.data.as_ref().is_none_or(|d| d["settled"] != false);
+        // Frame by frame catches what came and went; end to end, a move too slow for one frame
+        // to show, and a new flag.
+        let before = self.turn.before.as_ref();
+        let differs = before.is_some_and(|before| scene::reads_differ(before, &self.latest));
         let came = Outcome {
-            changed: self.turn.changed,
+            changed: self.turn.changed || differs,
             outside: self.turn.outside,
             settled,
         };
@@ -1172,7 +1181,8 @@ impl<A: eframe::App> Runner<A> {
             failed
                 .text
                 .push_str(". The hold ran; do not send it again.");
-            failed
+            let notes = self.turn.strangers.iter().filter_map(|(_, n)| n.as_ref());
+            notes.fold(failed, |failed, note| with_tail(failed, note))
         })
     }
 
@@ -1409,6 +1419,7 @@ impl<A: eframe::App> Runner<A> {
             self.settle(DEFAULT_MAX_MS);
             // What the app drew on its own is not what the act changed.
             self.turn = Turn {
+                before: self.turn.before.is_some().then(|| self.latest.clone()),
                 strangers: std::mem::take(&mut self.turn.strangers),
                 looked: true,
                 ..Turn::default()

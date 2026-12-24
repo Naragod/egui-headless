@@ -18,8 +18,8 @@ pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::{RefBook, refs_in};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub use write::{
-    at_a_glance, diff, find, find_with, focus_line, holds_words, hover_card, key_diff, rows_differ,
-    write,
+    at_a_glance, diff, find, find_with, focus_line, holds_words, hover_card, key_diff,
+    reads_differ, rows_differ, write,
 };
 
 use crate::protocol::Severity;

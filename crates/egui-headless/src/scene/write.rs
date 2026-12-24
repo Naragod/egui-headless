@@ -132,6 +132,11 @@ pub fn rows_differ(before: &Scene, after: &Scene) -> bool {
     !widget_changes(before, after).lines.is_empty()
 }
 
+/// Whether a diff from `before` to `after` would have a widget row or a new flag to print.
+pub fn reads_differ(before: &Scene, after: &Scene) -> bool {
+    rows_differ(before, after) || !fresh_flags(before, after).is_empty()
+}
+
 /// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
 /// raised since `before`, the last read, on a line of its own.
 pub fn hover_card(before: &Scene, after: &Scene) -> String {
