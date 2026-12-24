@@ -40,7 +40,7 @@ const SOON: Duration = Duration::from_millis(50);
 /// Refs remembered from earlier reads, so a stale one can say what it was; also the most
 /// places the seen-since-read list keeps.
 const KNOWN_REFS: usize = 10_000;
-/// The largest picture side when the renderer cannot say, as WebGPU guarantees.
+/// The largest texture side when the renderer cannot say, as WebGPU guarantees.
 const MIN_TEXTURE_SIDE: u32 = 8192;
 
 type Deadline = Arc<Mutex<Option<Instant>>>;
@@ -697,6 +697,7 @@ impl<A: eframe::App> Runner<A> {
             screen_rect: Some(screen),
             time: Some(self.start.elapsed().as_secs_f64()),
             predicted_dt: FRAME.as_secs_f32(),
+            max_texture_side: Some(self.max_texture_side() as usize),
             events: input.events,
             hovered_files: input.hovered,
             dropped_files: input.dropped,
@@ -1549,15 +1550,19 @@ impl<A: eframe::App> Runner<A> {
         Ok(picture_facts(reply, settled, self.reads))
     }
 
-    /// Whether the renderer can make a picture of the window at its scale.
-    fn picture_fits(&self) -> Result<(), String> {
-        let px = (self.ctx.content_rect().size() * self.ctx.pixels_per_point()).round();
-        let most = self
-            .frame
+    /// The most pixels across that the renderer takes an image or draws a picture.
+    fn max_texture_side(&self) -> u32 {
+        self.frame
             .wgpu_render_state()
             .map_or(MIN_TEXTURE_SIDE, |s| {
                 s.device.limits().max_texture_dimension_2d
-            });
+            })
+    }
+
+    /// Whether the renderer can make a picture of the window at its scale.
+    fn picture_fits(&self) -> Result<(), String> {
+        let px = (self.ctx.content_rect().size() * self.ctx.pixels_per_point()).round();
+        let most = self.max_texture_side();
         let fits = |side: f32| (1.0..=most as f32).contains(&side);
         if !fits(px.x) || !fits(px.y) {
             return Err(format!(
