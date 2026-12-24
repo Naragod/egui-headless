@@ -466,9 +466,11 @@ fn spawn(name: String, spec: Spec) -> Result<App, Fail> {
         .map_err(io)?
         .spawn()
         .map_err(|e| {
+            let folder = spec.cwd.iter().map(|cwd| format!(" in {cwd}"));
+            let folder: String = folder.collect();
             Fail::new(
                 "spawn_failed",
-                format!("cannot run {:?}: {e}", spec.command),
+                format!("cannot run {:?}{folder}: {e}", spec.command),
             )
         })?;
     let launch = Launch {
