@@ -671,24 +671,22 @@ impl Apps {
     pub async fn attach(&self, name: Option<String>, ready_file: PathBuf) -> Result<String, Fail> {
         let ready = read_ready(&ready_file)?;
         check_ready(&ready).map_err(|why| Fail::new("refused", why))?;
-        let app = {
-            let _naming = self.naming.lock().await;
-            if name.is_none() {
-                self.taken(&ready.app, None)?;
-            }
-            let name = name.unwrap_or_else(|| ready.app.clone());
-            let app = App::new(name, None, ready_file, Link::Ready(ready));
-            if !app.alive() {
-                return Err(Fail::new(
-                    "exited",
-                    format!("the app in {} is not running", app.ready_file.display()),
-                ));
-            }
-            let app = Arc::new(app);
-            self.put(app.clone()).await;
-            app
-        };
-        ready_text(&app).await
+        let _naming = self.naming.lock().await;
+        if name.is_none() {
+            self.taken(&ready.app, None)?;
+        }
+        let name = name.unwrap_or_else(|| ready.app.clone());
+        let app = App::new(name, None, ready_file, Link::Ready(ready));
+        if !app.alive() {
+            return Err(Fail::new(
+                "exited",
+                format!("the app in {} is not running", app.ready_file.display()),
+            ));
+        }
+        // It answers before it takes the name, as taking the name ends the app that has it.
+        let text = ready_text(&app).await?;
+        self.put(Arc::new(app)).await;
+        Ok(text)
     }
 
     pub async fn stop(&self, name: Option<&str>) -> Result<String, Fail> {
