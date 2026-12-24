@@ -96,11 +96,7 @@ fn turned_text_reads_in_the_box_it_fills() {
         ui.painter().add(side);
     });
     assert!(s.flags.is_empty(), "{:?}", s.flags);
-    let item = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Monthly spending")
-        .expect("the label");
+    let item = named(&s, "Monthly spending");
     let screen = Rect::from_min_size(Pos2::ZERO, SIZE);
     assert!(screen.contains_rect(item.rect), "{:?}", item.rect);
     assert!(item.rect.height() > item.rect.width(), "{:?}", item.rect);

@@ -163,7 +163,7 @@ fn starred_rows(tasks: &[&'static str]) -> Scene {
 #[test]
 fn a_button_before_its_rows_words_keeps_its_ref_when_a_row_above_goes() {
     let star = |s: &Scene, task: &str| {
-        let row = s.widgets.iter().find(|w| w.name == task).expect("the row");
+        let row = named(s, task);
         s.widgets
             .iter()
             .find(|w| w.clickable && (w.rect.center().y - row.rect.center().y).abs() < 6.0)
