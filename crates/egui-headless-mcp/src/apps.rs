@@ -22,6 +22,8 @@ use crate::outcome::{Fail, kind_name, reply_fail};
 
 const POLL: Duration = Duration::from_millis(25);
 const TERM_GRACE: Duration = Duration::from_secs(1);
+/// How long an app that closed its connection has to show its exit.
+const EXIT_GRACE: Duration = Duration::from_millis(500);
 const TAIL_LINES: usize = 20;
 
 /// How to launch an app; a second start with the same spec while it builds keeps waiting.
@@ -323,16 +325,30 @@ impl App {
                 empty.insert(Conn::new(&ready).map_err(|why| Fail::new("refused", why))?)
             }
         };
-        let reply = conn
-            .call(request, reply_wait(request))
-            .await
-            .map_err(|e| self.call_fail(e))?;
+        let reply = match conn.call(request, reply_wait(request)).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                if error == CallError::Closed {
+                    self.await_death().await;
+                }
+                return Err(self.call_fail(error));
+            }
+        };
         // Info and Log answer off the UI thread, so their replies say nothing about it.
         if !matches!(request, Request::Info | Request::Log { .. }) {
             self.blocked
                 .store(reply.error == Some(ErrorKind::UiBlocked), Ordering::Relaxed);
         }
         Ok(reply)
+    }
+
+    /// Waits a moment for an app that closed its connection to exit: a dying app's socket
+    /// closes first, and its panic is known once the exit is.
+    async fn await_death(&self) {
+        let deadline = Instant::now() + EXIT_GRACE;
+        while self.alive() && Instant::now() < deadline {
+            tokio::time::sleep(POLL).await;
+        }
     }
 
     fn call_fail(&self, error: CallError) -> Fail {
