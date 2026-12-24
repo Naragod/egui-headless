@@ -860,6 +860,64 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    /// An app that is a shell running `script`.
+    fn shell(script: &str) -> App {
+        let spec = Spec {
+            command: "sh".into(),
+            args: strings(&["-c", script]),
+            ..Default::default()
+        };
+        spawn("sh".into(), spec).expect("spawn")
+    }
+
+    /// How an app reads once `script` has ended.
+    fn state_after(script: &str) -> State {
+        let app = shell(script);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.alive() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        app.state()
+    }
+
+    #[test]
+    fn an_exit_says_how_the_app_ended() {
+        let exited = |why: &str| State::Exited(why.into());
+        assert_eq!(state_after("exit 3"), exited("exit code 3"));
+        assert_eq!(state_after("kill -KILL $$"), exited("signal 9"));
+        let panic = "echo \"thread 'worker' panicked at src/w.rs:1:1:\" >&2";
+        assert_eq!(
+            state_after(&format!("{panic}; exit 0")),
+            exited("exit code 0"),
+            "a worker's old panic did not end it"
+        );
+        assert!(matches!(
+            state_after(&format!("{panic}; exit 101")),
+            State::Panicked(_)
+        ));
+    }
+
+    #[test]
+    fn a_missing_folder_is_named_when_a_start_fails() {
+        let spec = Spec {
+            command: "true".into(),
+            cwd: Some("/no/such/folder".into()),
+            ..Default::default()
+        };
+        let fail = spawn("a".into(), spec).err().expect("must fail");
+        assert_eq!(fail.kind, "spawn_failed");
+        assert!(fail.text.contains("/no/such/folder"), "{}", fail.text);
+    }
+
+    #[tokio::test]
+    async fn stopping_every_app_removes_a_log_folder_still_in_use() {
+        let apps = Apps::default();
+        let app = Arc::new(shell("sleep 30"));
+        apps.put(app.clone()).await;
+        apps.stop_all().await;
+        assert!(!app.launch.as_ref().expect("launch").dir.path().exists());
+    }
+
     #[test]
     fn names_come_from_cargo_flags_or_the_program() {
         assert_eq!(
@@ -949,21 +1007,13 @@ mod tests {
 
     #[test]
     fn the_log_folder_is_the_owners_alone() {
-        let app = spawn(
-            "true".into(),
-            Spec {
-                command: "true".into(),
-                ..Default::default()
-            },
-        )
-        .expect("spawn");
+        let app = shell("exit 0");
         let launch = app.launch.as_ref().expect("launch");
         let mode = std::fs::metadata(launch.dir.path())
             .expect("dir")
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0, "mode {mode:o}");
-        let _ = lock(&launch.child).wait();
     }
 
     /// An attached app whose pid is this test process, so it reads as alive.
@@ -993,24 +1043,14 @@ mod tests {
 
     #[test]
     fn the_leader_exit_is_seen_before_it_is_reaped() {
-        let app = spawn(
-            "true".into(),
-            Spec {
-                command: "true".into(),
-                ..Default::default()
-            },
-        )
-        .expect("spawn");
+        let app = shell("exit 0");
         let launch = app.launch.as_ref().expect("launch");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !leader_exited(launch.pgid) && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
         assert!(leader_exited(launch.pgid), "still unseen after its exit");
-        assert!(
-            lock(&launch.child).try_wait().expect("wait").is_some(),
-            "left to reap"
-        );
+        assert!(launch.exit_status().is_some(), "left to reap");
     }
 
     #[tokio::test]
