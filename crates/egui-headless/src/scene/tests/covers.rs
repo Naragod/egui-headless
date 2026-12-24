@@ -71,25 +71,26 @@ fn flagged(s: &Scene) -> Vec<String> {
 
 #[test]
 fn a_row_says_what_it_lies_under_and_a_half_covered_one_nothing() {
-    let all = [&[keyboard()], &bars()[..]].concat();
+    let all = [&bars()[..], &[keyboard()]].concat();
     let page = |ui: &mut egui::Ui| {
         button(ui, 4.0, "Top");
         button(ui, 17.0, "Peeking");
         button(ui, 300.0, "Clear");
         button(ui, 427.0, "Half");
+        button(ui, 600.0, "Low");
         button(ui, 750.0, "Bottom");
     };
     let state = |s: &Scene, name: &str| named(s, name).under;
     let s = under(&all, page);
     assert_eq!(state(&s, "Top"), Some(CoverKind::StatusBar));
-    assert_eq!(state(&s, "Bottom"), Some(CoverKind::Keyboard));
+    assert_eq!(state(&s, "Low"), Some(CoverKind::Keyboard));
+    assert_eq!(state(&s, "Bottom"), Some(CoverKind::ButtonBar));
     for name in ["Peeking", "Clear", "Half"] {
         assert_eq!(state(&s, name), None, "{name}");
     }
     let text = rows(&s);
     assert!(text.contains("\"Top\"(under status bar)"), "{text}");
-    assert!(text.contains("\"Bottom\"(under keyboard)"), "{text}");
-    let text = rows(&under(&bars(), page));
+    assert!(text.contains("\"Low\"(under keyboard)"), "{text}");
     assert!(text.contains("\"Bottom\"(under button bar)"), "{text}");
 }
 

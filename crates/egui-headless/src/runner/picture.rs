@@ -219,11 +219,11 @@ fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
     image
 }
 
-/// Lays each cover over the picture: the keyboard flat, the bars see-through.
+/// Lays each cover over the picture, the first on top: the keyboard flat, the bars see-through.
 fn lay_covers(image: &mut image::RgbaImage, covers: &[Cover], ppp: f32) {
     let (width, height) = image.dimensions();
     let edge = |v: f32, most: u32| ((v * ppp).round().max(0.0) as u32).min(most);
-    for cover in covers {
+    for cover in covers.iter().rev() {
         let (gray, share) = match cover.kind {
             CoverKind::Keyboard => (KEYBOARD, 1.0),
             CoverKind::StatusBar | CoverKind::ButtonBar => (BAR, BAR_SHARE),

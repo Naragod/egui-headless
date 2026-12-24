@@ -96,15 +96,25 @@ pub(crate) fn over(covers: &[Cover], at: Pos2) -> Option<&Cover> {
     covers.iter().find(|c| c.holds(at))
 }
 
+/// What takes a touch at every one of `points`; `None` when one is free. The keyboard is named
+/// first when it takes any, since it can be closed.
+pub(crate) fn blocker<'a>(covers: &'a [Cover], points: &[Pos2]) -> Option<&'a Cover> {
+    let takers: Vec<&Cover> = points
+        .iter()
+        .map(|at| over(covers, *at))
+        .collect::<Option<_>>()?;
+    let keyboard = takers.iter().find(|c| c.kind == CoverKind::Keyboard);
+    keyboard.or(takers.first()).copied()
+}
+
 /// What `w` lies under, when a cover takes every point an act would try on it.
 pub(super) fn under(covers: &[Cover], w: &Widget) -> Option<CoverKind> {
     if w.hidden || w.unpainted || !w.shown.is_positive() {
         return None;
     }
     // The middle first: it is the first point tried, and most widgets are clear there.
-    let cover = over(covers, w.shown.center())?;
-    let taken = |at: &Pos2| over(covers, *at).is_some();
-    aim_points(w.shown).iter().all(taken).then_some(cover.kind)
+    over(covers, w.shown.center())?;
+    blocker(covers, &aim_points(w.shown)).map(|c| c.kind)
 }
 
 fn keyboard(s: &Scene) -> Option<&Cover> {
@@ -228,9 +238,9 @@ mod tests {
     #[test]
     fn a_cover_holds_its_top_edge_and_leaves_its_bottom_one() {
         let covers = [
-            cover(CoverKind::Keyboard, 438.0, 780.0),
             cover(CoverKind::StatusBar, 0.0, 27.0),
             cover(CoverKind::ButtonBar, 732.0, 780.0),
+            cover(CoverKind::Keyboard, 438.0, 780.0),
         ];
         let kind = |covers: &[Cover], y: f32| over(covers, egui::pos2(100.0, y)).map(|c| c.kind);
         assert_eq!(kind(&covers, 0.0), Some(CoverKind::StatusBar));
@@ -238,7 +248,23 @@ mod tests {
         assert_eq!(kind(&covers, 27.0), None);
         assert_eq!(kind(&covers, 437.9), None);
         assert_eq!(kind(&covers, 438.0), Some(CoverKind::Keyboard));
-        assert_eq!(kind(&covers, 750.0), Some(CoverKind::Keyboard));
-        assert_eq!(kind(&covers[1..], 780.0), Some(CoverKind::ButtonBar));
+        assert_eq!(kind(&covers, 731.9), Some(CoverKind::Keyboard));
+        assert_eq!(kind(&covers, 780.0), Some(CoverKind::ButtonBar));
+    }
+
+    #[test]
+    fn the_keyboard_is_named_when_closing_it_frees_a_point() {
+        let covers = [
+            cover(CoverKind::ButtonBar, 732.0, 780.0),
+            cover(CoverKind::Keyboard, 438.0, 780.0),
+        ];
+        let kind = |ys: &[f32]| {
+            let points: Vec<Pos2> = ys.iter().map(|y| egui::pos2(100.0, *y)).collect();
+            blocker(&covers, &points).map(|c| c.kind)
+        };
+        assert_eq!(kind(&[740.0, 720.0]), Some(CoverKind::Keyboard));
+        assert_eq!(kind(&[740.0, 760.0]), Some(CoverKind::ButtonBar));
+        assert_eq!(kind(&[740.0, 720.0, 430.0]), None);
+        assert_eq!(kind(&[]), None);
     }
 }

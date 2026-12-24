@@ -129,14 +129,14 @@ impl Bars {
             true => window.with_min_x(window.max.x - self.right / zoom),
             false => window.with_min_y(window.max.y - self.bottom / zoom),
         };
-        keyboard_up
-            .then(|| cover(CoverKind::Keyboard, keyboard, self.keyboard_read))
-            .into_iter()
-            .chain([
-                cover(CoverKind::StatusBar, status, self.read),
-                cover(CoverKind::ButtonBar, buttons, self.read),
-            ])
-            .collect()
+        let keyboard =
+            keyboard_up.then(|| cover(CoverKind::Keyboard, keyboard, self.keyboard_read));
+        // The button bar keeps its touches with the keyboard up.
+        let bars = [
+            cover(CoverKind::StatusBar, status, self.read),
+            cover(CoverKind::ButtonBar, buttons, self.read),
+        ];
+        bars.into_iter().chain(keyboard).collect()
     }
 
     /// The bars as a header says them, like `bars 27/48`, in the app's points.
@@ -182,7 +182,7 @@ mod tests {
         let buttons = (CoverKind::ButtonBar, boxed(0.0, 732.0, 360.0, 780.0), true);
         let keyboard = (CoverKind::Keyboard, boxed(0.0, 438.0, 360.0, 780.0), true);
         assert_eq!(covers(&b, size, 1.0, false), [status, buttons]);
-        assert_eq!(covers(&b, size, 1.0, true), [keyboard, status, buttons]);
+        assert_eq!(covers(&b, size, 1.0, true), [status, buttons, keyboard]);
     }
 
     #[test]
@@ -193,7 +193,7 @@ mod tests {
         let buttons = (CoverKind::ButtonBar, boxed(732.0, 0.0, 780.0, 360.0), true);
         let keyboard = (CoverKind::Keyboard, boxed(27.0, 162.0, 732.0, 360.0), true);
         let size = vec2(780.0, 360.0);
-        assert_eq!(covers(&b, size, 1.0, true), [keyboard, status, buttons]);
+        assert_eq!(covers(&b, size, 1.0, true), [status, buttons, keyboard]);
         let told = b.insets(size, 1.0, false).0;
         assert_eq!([told.left, told.right], [27.0, 48.0], "the camera strip");
     }

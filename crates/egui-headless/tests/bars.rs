@@ -240,7 +240,7 @@ fn the_text_names_what_the_bars_and_the_keyboard_cover() {
     let up = scene(&mut c);
     assert!(up.contains(" · keyboard from y438 · "), "{up}");
     assert!(
-        up.contains("UNDER_BARS keyboard covers 3 controls: "),
+        up.contains("UNDER_BARS keyboard covers 2 controls: "),
         "{up}"
     );
 
