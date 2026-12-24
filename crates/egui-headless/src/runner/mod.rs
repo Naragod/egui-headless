@@ -382,7 +382,9 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let key = input::key(&key).map_err(|e| bad_request(id, e))?;
                 let m = input::modifiers(&modifiers, self.mac());
-                let frames = input::held(input::key_events(key, m, &self.clipboard), m);
+                let windows = self.ctx.os() == egui::os::OperatingSystem::Windows;
+                let events = input::key_events(key, m, windows, &self.clipboard);
+                let frames = input::held(events, m);
                 Ok(self.act_saying_focus(id, frames, observe, max_ms, true))
             }
             Request::Scroll {
