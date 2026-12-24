@@ -7,6 +7,7 @@ use common::{App, Client, READY_FILE, STDERR_FILE, at, by_ref, find, table, with
 use egui_headless::protocol::{ErrorKind, Reply, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// Not a test: the entry point the other tests start as an app process.
@@ -184,6 +185,14 @@ fn the_app_exits_when_stdin_closes() {
         .expect("the app ended");
     assert!(status.success(), "{status}");
     assert!(app.stderr().contains("stdin closed"), "{}", app.stderr());
+}
+
+#[test]
+fn an_app_with_no_stdin_stays_up() {
+    let app = App::start_from("probe", |c| c.stdin(Stdio::null()));
+    let mut c = app.client();
+    std::thread::sleep(Duration::from_secs(1));
+    c.table();
 }
 
 #[test]
