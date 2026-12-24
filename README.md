@@ -1,5 +1,7 @@
 # egui-headless
 
+[![CI](https://github.com/naragod/egui-headless/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/naragod/egui-headless/actions/workflows/ci.yml)
+
 `egui-headless` lets an AI agent test your [egui](https://github.com/emilk/egui) app with no window. An agent is a program, like Claude Code, that writes code and checks it for you. Your real app, built on `eframe`, runs out of sight. The agent reads the screen as rows of text. It clicks and types by name, and each step tells it what changed. Your screen stays yours. Tests run while you work, and with the screen locked.
 
 ## What the agent reads
