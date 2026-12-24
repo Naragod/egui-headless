@@ -9,7 +9,7 @@ The `egui-headless` MCP tools run the app with no window. The screen comes back 
 
 ## The loop
 
-1. `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. On `building`, call it again with the same arguments.
+1. `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. On `building`, call it again with the same arguments. Testing a phone, tablet, or Windows look? Name it: `"surface": "phone"`.
 2. `app_commands`, then `app_command {"name": "seed", "args": {"n": 20}}` to load data, if the app has such a command.
 3. `ui_scene` once. Learn the refs: `w33gpkw:button "Delete"`. A ref is `w` plus six letters or digits.
 4. Act by ref: `ui_click {"ref": "w33gpkw"}`, `ui_type_text {"ref": "...", "text": "..."}`, `ui_press_key {"key": "Enter"}`. Each returns a diff: `+` new, `-` gone, `~` changed.
@@ -27,6 +27,15 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - `most of the page changed: 4 new, 89 gone` is a summary: the diff would have run longer than the scene. It keeps focus, the first new rows, and every new flag. Read the part you need next.
 - Grade a page of hovers with one `ui_hover_many`, not a `ui_hover` each.
 - A picture costs about 1,300 tokens at 1280x780; `{"region": [x, y, w, h]}` takes the part you need, about 80 tokens for a 300x200 card. Take one for color, icons, chart shapes, or a last proof. Never take one to read words the scene gives. `{"path": "shots/card.png"}` saves it with no image tokens, making the folder.
+
+## Phones, tablets, and Windows
+
+- `surface` is `phone`, `tablet`, `windows`, or `mac`; none means this machine. It sets the screen, the shortcut key, and what may point.
+- A phone or tablet takes `ui_tap`, `ui_hold`, `ui_swipe`, and `ui_pinch`. The mouse tools are refused there, and the reply names the one to use. `windows` takes both kinds.
+- No hover on a phone: read a tooltip with `ui_hold`. It holds 1000 ms, a long press; `"ms": 300` with a `path` pictures the pressed color.
+- `ui_swipe {"from": "...", "dy": -300}` goes down a list and coasts. `"rest": true` stops it with the finger. The first swipe of a run scrolls no list; swipe again.
+- Swipe from a chart and from beside it. A chart that takes drags can trap the page.
+- Test each page on each surface the app ships for. A pass on `mac` says nothing about a phone.
 
 ## Rules of thumb
 
@@ -51,7 +60,7 @@ Each failure starts with its kind.
 | Kind | Do |
 |---|---|
 | `ref_gone` | Read the scene again, or use a ref the words list |
-| `bad_request` | Read the words: scroll, resize, close a window, or use a ref from a scene |
+| `bad_request` | Read the words: use the tool they name, scroll, resize, close a window, or use a ref from a scene |
 | `bad_args` | Fix the argument the words name |
 | `ui_blocked` | `running`: wait, then read; do not send again. `dropped`: send again after a read answers |
 | `timeout` | The words never showed in `max_ms` (at most 60000) |
