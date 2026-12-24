@@ -13,7 +13,8 @@ use serde::Deserialize;
 use crate::apps::Spec;
 use crate::logs::Stream;
 
-const DEFAULT_WAIT_S: u64 = 60;
+/// Under the minute after which some clients give up on a call.
+const DEFAULT_WAIT_S: u64 = 45;
 const MAX_WAIT_S: u64 = 600;
 
 /// A tool argument the agent got wrong, in words it can fix.
@@ -272,7 +273,7 @@ pub struct StartArgs {
     /// [width, height] in points.
     #[serde(default)]
     pub size: Option<[u32; 2]>,
-    /// Seconds before "building". Default 60.
+    /// Seconds before "building". Default 45.
     #[serde(default)]
     pub wait_s: Option<u64>,
 }
@@ -1118,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn start_waits_a_minute_by_default_and_ten_at_most() {
+    fn start_answers_within_a_minute_by_default_and_ten_at_most() {
         let start = |args| {
             serde_json::from_value::<StartArgs>(args)
                 .expect("parse")
@@ -1132,7 +1133,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(spec, want);
-        assert_eq!(wait, Duration::from_secs(60));
+        assert_eq!(wait, Duration::from_secs(45));
         let (_, _, wait) = start(json!({"command": "cargo", "wait_s": 9999}));
         assert_eq!(wait, Duration::from_secs(600));
         let (_, spec, _) = start(json!({"command": "cargo", "surface": "phone"}));
