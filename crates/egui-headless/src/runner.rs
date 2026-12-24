@@ -429,7 +429,7 @@ impl<A: eframe::App> Runner<A> {
                     None => Ok(noted(reply)),
                     Some((r, w)) => {
                         self.take_back();
-                        Err(noted(no_focus(id, &r, &w, at)))
+                        Err(noted(no_focus(id, &r, &w, at, self.pointing())))
                     }
                 }
             }
@@ -1825,9 +1825,13 @@ fn disabled(id: u64, r: &str, w: &Widget) -> Reply {
     )
 }
 
-/// A click on text field `r` at `at` left it without focus, so typing went nowhere: say what
+/// A click or tap on text field `r` at `at` left it without focus, so typing went nowhere: say what
 /// shows of it, or that it takes no input.
-fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2) -> Reply {
+fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2, with: Pointer) -> Reply {
+    let press = match with {
+        Pointer::Mouse => "click",
+        Pointer::Finger => "tap",
+    };
     let why = match (w.is_disabled(), w.shown == w.rect) {
         (true, _) => "It is disabled.".to_owned(),
         (false, false) => format!(
@@ -1841,7 +1845,7 @@ fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2) -> Reply {
     bad_request(
         id,
         format!(
-            "{r} {} \"{}\" took no focus from a click at {:.0},{:.0}, so nothing was typed. {why}",
+            "{r} {} \"{}\" took no focus from a {press} at {:.0},{:.0}, so nothing was typed. {why}",
             w.role, w.name, at.x, at.y
         ),
     )

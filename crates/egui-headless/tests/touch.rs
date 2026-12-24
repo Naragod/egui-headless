@@ -558,3 +558,13 @@ fn a_drag_that_moves_a_slider_is_not_called_dead() {
     let reply = c.ok(dragged).text;
     assert!(!reply.contains("was sent"), "{reply}");
 }
+
+#[test]
+fn a_field_that_takes_no_typing_says_a_tap_was_tried() {
+    let app = App::start_with("edge", &[(SURFACE_ENV, "phone")]);
+    let mut c = app.client();
+    let field = c.ref_of("textinput", "Locked");
+    let typing = json!({ "op": "type_text", "target": by_ref(&field), "text": "x" });
+    let refused = c.refused(typing, ErrorKind::BadRequest).text;
+    assert!(refused.contains("took no focus from a tap at"), "{refused}");
+}
