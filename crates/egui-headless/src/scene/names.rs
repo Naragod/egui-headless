@@ -1,7 +1,7 @@
 //! Which control a name means, and what to say when it means none or several. Pure.
 
 use super::cover::is_control;
-use super::words::{holds_words, same_words, words};
+use super::words::{holds_whole_words, holds_words, same_words, words};
 use super::write::{at_a_glance, shown_words, states};
 use super::{Scene, Widget};
 use ahash::AHashSet as HashSet;
@@ -28,9 +28,9 @@ impl Asked<'_> {
         self.pick(s, |w| is_called(w, self.name))
     }
 
-    /// The controls whose name holds these words.
+    /// The controls whose name holds these words, cutting none.
     pub fn holding<'s>(&self, s: &'s Scene) -> Vec<&'s Widget> {
-        self.pick(s, |w| holds_words(&w.name, self.name))
+        self.pick(s, |w| holds_whole_words(&w.name, self.name))
     }
 
     fn pick<'s>(&self, s: &'s Scene, named: impl Fn(&Widget) -> bool) -> Vec<&'s Widget> {
@@ -43,7 +43,8 @@ impl Asked<'_> {
     fn takes(&self, w: &Widget) -> bool {
         match self.field {
             true => w.is_text_input() || w.role == "spinbutton",
-            false => is_control(w) && !is_words_or_picture(w),
+            // egui's slider takes a drag, and a press where it lies, but no click.
+            false => w.role == "slider" || is_control(w) && !is_words_or_picture(w),
         }
     }
 
@@ -112,7 +113,7 @@ pub(crate) fn none(asked: &Asked, near: &[&Widget]) -> String {
     format!("{head}. Closest: {}", near.join(" · "))
 }
 
-/// The controls a name nothing has may have meant, the likeliest first.
+/// The widgets a name no control has may have meant, the likeliest first.
 pub(crate) fn closest<'s>(asked: &Asked, s: &'s Scene) -> Vec<&'s Widget> {
     let any_role = Asked {
         role: None,
@@ -122,18 +123,22 @@ pub(crate) fn closest<'s>(asked: &Asked, s: &'s Scene) -> Vec<&'s Widget> {
         field: false,
         ..any_role
     };
-    let other_role = any_role.holding(s).into_iter().chain(any.holding(s));
+    let holds = |w: &Widget| holds_words(&w.name, asked.name);
     let by_value = any_role.pick(s, |w| holds_words(&w.value, asked.name));
-    let beside = s
-        .widgets
-        .iter()
-        .filter(|w| w.role == "label" && !w.hidden && holds_words(&w.name, asked.name))
-        .filter_map(|label| nameless_beside(&any_role, s, label));
+    let labels = || {
+        let all = s.widgets.iter();
+        all.filter(|w| w.role == "label" && !w.hidden && holds(w))
+    };
+    let beside = labels().filter_map(|label| nameless_beside(&any_role, s, label));
     let shared = any_role.pick(s, |w| shares_a_word(&w.name, asked.name));
     let mut seen = HashSet::default();
-    other_role
+    any_role
+        .pick(s, holds)
+        .into_iter()
         .chain(by_value)
         .chain(beside)
+        .chain(any.pick(s, holds))
+        .chain(labels())
         .chain(shared)
         .filter(|w| seen.insert(w.r#ref.as_str()))
         .take(CLOSEST)
@@ -141,12 +146,12 @@ pub(crate) fn closest<'s>(asked: &Asked, s: &'s Scene) -> Vec<&'s Widget> {
 }
 
 /// The nearest control with no name on a label's row: egui names a field for the label beside
-/// it only when the app ties the two.
+/// it only when the app ties the two. One of no known role is most often a handle to drag.
 fn nameless_beside<'s>(asked: &Asked, s: &'s Scene, label: &Widget) -> Option<&'s Widget> {
     let row = label.rect.y_range();
     let gap = |w: &Widget| (w.rect.center().x - label.rect.center().x).abs();
     asked
-        .pick(s, |w| w.name.is_empty() && !w.hidden)
+        .pick(s, |w| w.name.is_empty() && w.role != "unknown" && !w.hidden)
         .into_iter()
         .filter(|w| w.layer == label.layer && w.rect.y_range().contains(row.center()))
         .min_by(|a, b| gap(a).total_cmp(&gap(b)))

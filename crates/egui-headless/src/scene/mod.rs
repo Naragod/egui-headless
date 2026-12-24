@@ -33,7 +33,8 @@ pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::{RefBook, refs_in};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub(crate) use words::has_words;
-pub use words::{holds_whole, holds_words};
+pub(crate) use words::holds_whole;
+pub use words::holds_words;
 pub use write::{at_a_glance, find, find_with, focus_line, write};
 pub(crate) use write::{called, find_whole, none_holds, unlaid_rows};
 

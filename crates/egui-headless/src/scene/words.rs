@@ -78,10 +78,31 @@ pub(crate) fn has_words(text: &str) -> bool {
 }
 
 /// [`holds_words`], and not by cutting a longer number: "12 open" does not hold "2 open".
-pub fn holds_whole(hay: &str, needle: &str) -> bool {
+pub(crate) fn holds_whole(hay: &str, needle: &str) -> bool {
+    holds_uncut(hay, needle, cuts_a_number)
+}
+
+/// [`holds_whole`], and not by cutting a longer word: "Notes" does not hold "No".
+pub(super) fn holds_whole_words(hay: &str, needle: &str) -> bool {
+    holds_uncut(hay, needle, |before, needle, after| {
+        cuts_a_number(before, needle, after) || cuts_a_word(before, needle, after)
+    })
+}
+
+/// `hay` holds `needle` in a place that `cuts` nothing, given the words before it, it, and
+/// the words after it.
+fn holds_uncut(hay: &str, needle: &str, cuts: impl Fn(&str, &str, &str) -> bool) -> bool {
     let (hay, needle) = (fold(hay), fold(needle));
     hay.match_indices(&needle)
-        .any(|(at, _)| !cuts_a_number(&hay[..at], &needle, &hay[at + needle.len()..]))
+        .any(|(at, _)| !cuts(&hay[..at], &needle, &hay[at + needle.len()..]))
+}
+
+/// `needle` starts or ends between two letters or digits.
+fn cuts_a_word(before: &str, needle: &str, after: &str) -> bool {
+    let joined = |left: &str, right: &str| {
+        left.ends_with(char::is_alphanumeric) && right.starts_with(char::is_alphanumeric)
+    };
+    joined(before, needle) || joined(needle, after)
 }
 
 /// `needle` starts or ends inside a number that runs on into the words before or after it.
@@ -136,6 +157,27 @@ mod tests {
             ("Bill, 5", "5"),
         ] {
             assert!(holds_whole(hay, needle), "{needle} in {hay}");
+        }
+    }
+
+    #[test]
+    fn a_word_is_held_whole_or_not_at_all() {
+        for (hay, needle) in [
+            ("Delete 10", "Delete 1"),
+            ("Book a flight", "OK"),
+            ("Notes", "No"),
+            ("Zoom 1.5", "Zoom 1"),
+        ] {
+            assert!(holds_words(hay, needle), "{needle} in {hay}");
+            assert!(!holds_whole_words(hay, needle), "{needle} in {hay}");
+        }
+        for (hay, needle) in [
+            ("Book a flight", "book"),
+            ("Add a task Enter", "Add a task"),
+            ("+Add", "add"),
+            ("Notes, no", "No"),
+        ] {
+            assert!(holds_whole_words(hay, needle), "{needle} in {hay}");
         }
     }
 
