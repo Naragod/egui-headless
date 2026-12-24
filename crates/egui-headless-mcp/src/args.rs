@@ -88,7 +88,10 @@ impl Spot {
 // A target given inline, for tools that take a list or two of them. A plain comment, so the
 // tool list carries no description for it: the schema says string or pair.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "a target is a ref like \"w3f9ak2\" or a point [x, y]"
+)]
 pub enum At {
     /// A widget ref, like "w3f9ak2".
     Ref(String),
