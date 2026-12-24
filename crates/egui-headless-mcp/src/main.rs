@@ -2,9 +2,12 @@
 
 mod apps;
 mod args;
+mod batch;
 mod client;
+mod launch;
 mod logs;
 mod outcome;
+mod schema;
 mod server;
 
 use std::sync::Arc;
