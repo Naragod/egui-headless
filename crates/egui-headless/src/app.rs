@@ -114,6 +114,8 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
         )));
         journal::record_panics(Arc::clone(&shared.journal), std::thread::current().id());
         let (tx, rx) = mpsc::channel();
+        // First, so an app that hangs as it is built still ends with its agent.
+        quit_when_stdin_closes(tx.clone());
         let runner = Runner::new(
             self.build,
             self.commands,
@@ -122,7 +124,7 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
             Arc::clone(&shared),
         )
         .map_err(startup)?;
-        server::serve(listener, token.clone(), tx.clone(), shared)
+        server::serve(listener, token.clone(), tx, shared)
             .map_err(|e| startup(format!("could not start the server: {e}")))?;
         announce(&Ready {
             egui_headless: PROTOCOL_VERSION,
@@ -132,7 +134,6 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
             app: self.name,
         })
         .map_err(startup)?;
-        quit_when_stdin_closes(tx);
         runner.run(rx);
         Ok(())
     }
