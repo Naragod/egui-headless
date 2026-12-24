@@ -492,7 +492,7 @@ fn quoted_list(items: &[String]) -> String {
 }
 
 /// Words as shown, on one line inside quotes: cut at [`MAX_WORDS`] characters, then quotes,
-/// backslashes, tabs, newlines, and other control characters escaped, so app text can never
+/// backslashes, tabs, line ends, and other control characters escaped, so app text can never
 /// end a quote, a cell, or a line. Marks that draw nothing drop; an icon font's private
 /// glyph prints as its code, so an icon never reads as empty words.
 pub(super) fn words(text: &str) -> String {
@@ -513,7 +513,7 @@ fn words_in(text: &str, full: bool) -> String {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
-            c if c.is_control() || is_private_use(c) => {
+            c if c.is_control() || is_private_use(c) || matches!(c, '\u{2028}' | '\u{2029}') => {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
             c => out.push(c),
@@ -531,11 +531,11 @@ fn words_in(text: &str, full: bool) -> String {
 }
 
 /// A mark that takes no room and draws nothing: zero-width spaces and joiners, direction
-/// marks, the byte order mark, variation selectors, and a soft hyphen.
+/// marks and controls, the byte order mark, variation selectors, and a soft hyphen.
 pub(super) fn is_zero_width(c: char) -> bool {
     matches!(
         c,
-        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
     )
 }
 
@@ -737,8 +737,8 @@ fn table(ws: &[&Widget], full: bool) -> String {
     let mut out = String::from("ref\trole\twords\tvalue\tx\ty\tw\th\tstate\tin\n");
     for w in ws {
         let container = match w.container.is_empty() {
-            true => "page",
-            false => &w.container,
+            true => "page".to_owned(),
+            false => words_in(&w.container, full),
         };
         let r = &w.rect;
         let _ = writeln!(
