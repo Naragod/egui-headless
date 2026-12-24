@@ -6,7 +6,8 @@
 //! "Open file…" button that holds the UI thread for 4 s the way a native file dialog does. It
 //! also carries planted faults for an agent to find: the open count includes done tasks, the
 //! footer is too faint to read, the task boxes have no names, a long task name sits lower than
-//! its row, and the Details hover is a wall of words.
+//! its row, and the Details hover is a wall of words. The `sheet` command opens a page whose
+//! button a phone's keyboard covers, or, with `safe`, one that makes room for it.
 
 use eframe::egui;
 use serde_json::json;
@@ -28,6 +29,40 @@ struct Task {
     done: bool,
 }
 
+/// A page to write one note on, its button at the foot of the screen.
+struct Sheet {
+    note: String,
+    saved: usize,
+    /// Whether the button keeps clear of a phone's bars and keyboard.
+    safe: bool,
+}
+
+impl Sheet {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading("New note");
+            ui.horizontal(|ui| {
+                let label = ui.label("Note");
+                ui.text_edit_singleline(&mut self.note)
+                    .labelled_by(label.id);
+            });
+            ui.label(format!("notes saved: {}", self.saved));
+        });
+        // Planted fault: without `safe`, the button sits at the foot of the whole screen.
+        let page = match self.safe {
+            true => ui.ctx().content_rect(),
+            false => ui.ctx().viewport_rect(),
+        };
+        let place = egui::Rect::from_min_size(
+            page.left_bottom() + egui::vec2(8.0, -36.0),
+            egui::vec2(120.0, 28.0),
+        );
+        if ui.put(place, egui::Button::new("Save note")).clicked() {
+            self.saved += 1;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Demo {
     draft: String,
@@ -39,6 +74,7 @@ pub struct Demo {
     help: bool,
     keys_seen: usize,
     dropped: Option<String>,
+    sheet: Option<Sheet>,
 }
 
 impl Demo {
@@ -254,7 +290,10 @@ impl eframe::App for Demo {
     /// Everything sits in the part of the screen a phone's bars and keyboard leave.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let safe = egui::UiBuilder::new().max_rect(ui.ctx().content_rect());
-        ui.scope_builder(safe, |ui| self.page(ui));
+        ui.scope_builder(safe, |ui| match &mut self.sheet {
+            Some(sheet) => sheet.show(ui),
+            None => self.page(ui),
+        });
     }
 }
 
@@ -354,6 +393,19 @@ pub fn main() -> eframe::Result {
                 app.tasks.clear();
                 Ok(json!({ "tasks": 0 }))
             })
+            .command(
+                "sheet",
+                "Open the note page; its button hides under a phone's keyboard unless safe is true",
+                |app: &mut Demo, args| {
+                    let safe = args["safe"].as_bool().unwrap_or(false);
+                    app.sheet = Some(Sheet {
+                        note: String::new(),
+                        saved: 0,
+                        safe,
+                    });
+                    Ok(json!({ "safe": safe }))
+                },
+            )
             .knows_safe_area()
             .run();
     }
