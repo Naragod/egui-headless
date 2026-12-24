@@ -56,7 +56,7 @@ impl Cover {
     }
 
     /// The button bar of a phone on its side stands along the right edge.
-    fn is_upright(&self) -> bool {
+    pub(crate) fn is_upright(&self) -> bool {
         self.rect.height() > self.rect.width()
     }
 

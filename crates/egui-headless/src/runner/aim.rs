@@ -3,7 +3,7 @@
 use super::reply::bad_request;
 use super::{Runner, Turn};
 use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Reply, Target};
-use crate::scene::{self, Scene, Widget, called};
+use crate::scene::{self, Cover, CoverKind, Scene, Widget, called};
 use crate::surface::Pointer;
 use egui::{LayerId, Order, Pos2};
 use serde_json::json;
@@ -49,9 +49,45 @@ impl<A: eframe::App> Runner<A> {
 
     pub(super) fn locate_for(&mut self, id: u64, target: &Target, aim: Aim) -> Result<Pos2, Reply> {
         match target {
-            Target::Point(point) => self.point(id, *point),
+            Target::Point(point) => {
+                let at = self.point(id, *point)?;
+                self.clear(id, aim, &[at], || format!("point {},{}", at.x, at.y))
+            }
             Target::Ref(r) => self.aim(id, r, aim),
         }
+    }
+
+    /// The first of `points` a phone's bars and keyboard leave to the app. When they leave
+    /// none, a press is refused, as the phone would keep it; where their size is a guess it
+    /// goes to the first with a note. A swipe that ends on a cover stays with the app, so
+    /// nothing but a press is held to this.
+    fn clear(
+        &mut self,
+        id: u64,
+        aim: Aim,
+        points: &[Pos2],
+        what: impl Fn() -> String,
+    ) -> Result<Pos2, Reply> {
+        let covers = &self.latest.covers;
+        let cover = match aim {
+            Aim::Press => scene::blocker(covers, points),
+            Aim::Hover | Aim::Over => return Ok(points[0]),
+        };
+        let Some(cover) = cover else {
+            let free = |at: &&Pos2| scene::over(covers, **at).is_none();
+            return Ok(*points.iter().find(free).unwrap_or(&points[0]));
+        };
+        if cover.read {
+            return Err(kept(id, &what(), cover));
+        }
+        let note = format!(
+            "note: {} lies under the {} ({}), a guessed size; the device may keep this touch",
+            what(),
+            cover.kind.name(),
+            span(cover)
+        );
+        self.turn.notes.push(note);
+        Ok(points[0])
     }
 
     /// Where a click lands. A click on a disabled widget's ref is refused, as it would do
@@ -75,8 +111,9 @@ impl<A: eframe::App> Runner<A> {
         if w.hidden || !shown.is_positive() {
             return Err(out_of_view(id, r, &w));
         }
+        let what = || format!("{r} {}", called(&w));
         let Some(layer) = w.layer else {
-            return Ok(shown.center());
+            return self.clear(id, aim, &[shown.center()], what);
         };
         let on_top = |at: Pos2| self.ctx.layer_id_at(at).unwrap_or_else(LayerId::background);
         let points = scene::aim_points(shown);
@@ -87,10 +124,15 @@ impl<A: eframe::App> Runner<A> {
             return Err(covered(id, r, &w, on_top(shown.center()), &self.latest));
         }
         let taker = |at: &Pos2| click_taker(&self.latest, &w, *at);
-        match on_layer.iter().find(|at| taker(at).is_none()) {
-            Some(at) => Ok(*at),
-            None if aim == Aim::Over => Ok(on_layer[0]),
-            None => Err(caught(id, r, &w, taker(&on_layer[0]))),
+        let own: Vec<Pos2> = on_layer
+            .iter()
+            .copied()
+            .filter(|at| taker(at).is_none())
+            .collect();
+        match own.is_empty() {
+            false => self.clear(id, aim, &own, what),
+            true if aim == Aim::Over => Ok(on_layer[0]),
+            true => Err(caught(id, r, &w, taker(&on_layer[0]))),
         }
     }
 
@@ -141,6 +183,7 @@ impl<A: eframe::App> Runner<A> {
             self.turn = Turn {
                 before: self.turn.before.is_some().then(|| self.latest.clone()),
                 strangers: std::mem::take(&mut self.turn.strangers),
+                notes: std::mem::take(&mut self.turn.notes),
                 looked: true,
                 ..Turn::default()
             };
@@ -250,6 +293,34 @@ fn covered(id: u64, r: &str, w: &Widget, top: LayerId, now: &Scene) -> Reply {
             called(w)
         ),
     )
+}
+
+/// The device keeps a touch on `what` for its own `cover`.
+fn kept(id: u64, what: &str, cover: &Cover) -> Reply {
+    let (taker, way_out) = match cover.kind {
+        CoverKind::Keyboard => ("keyboard", "Press BrowserBack to close it, or scroll."),
+        CoverKind::StatusBar | CoverKind::ButtonBar => (
+            "bar",
+            "Scroll it clear; if it cannot scroll, the app draws under the bar.",
+        ),
+    };
+    bad_request(
+        id,
+        format!(
+            "{what} lies under the {} ({}). The phone gives this touch to the {taker}, so none was sent. {way_out}",
+            cover.kind.name(),
+            span(cover)
+        ),
+    )
+}
+
+/// The part of the window's height a cover takes, or of its width for a bar that stands.
+fn span(cover: &Cover) -> String {
+    let r = cover.rect;
+    match cover.is_upright() {
+        true => format!("x{:.0}-{:.0}", r.min.x, r.max.x),
+        false => format!("y{:.0}-{:.0}", r.min.y, r.max.y),
+    }
 }
 
 /// The widget egui hands a click at `at` to instead of `w`: one on its layer, added after it,

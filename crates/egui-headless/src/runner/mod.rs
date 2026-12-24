@@ -123,6 +123,8 @@ struct Turn {
     strangers: Vec<(String, Option<String>)>,
     /// The request waited for the app to settle so a stranger could show.
     looked: bool,
+    /// What the reply has to say of how the act was sent.
+    notes: Vec<String>,
 }
 
 impl<A: eframe::App> Runner<A> {
@@ -235,7 +237,10 @@ impl<A: eframe::App> Runner<A> {
                 None => reply,
             })
             .map(|reply| self.introduced(reply))
-            .unwrap_or_else(|refused| refused);
+            .unwrap_or_else(|refused| {
+                let notes = self.turn.notes.iter();
+                notes.fold(refused, |refused, note| with_tail(refused, note))
+            });
         let printed = self.printed_in(&answer);
         match reply.send(answer) {
             Ok(()) => self.note_printed(printed),
@@ -243,10 +248,11 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
-    /// The reply with a note for each ref the request named that no reply had printed.
+    /// The reply with a note for each ref the request named that no reply had printed, and for
+    /// what else the agent should know of how its act was sent.
     fn introduced(&self, reply: Reply) -> Reply {
-        let notes = self.turn.strangers.iter().filter_map(|(_, n)| n.as_ref());
-        with_notes(reply, notes.rev())
+        let strangers = self.turn.strangers.iter().filter_map(|(_, n)| n.as_ref());
+        with_notes(reply, strangers.chain(&self.turn.notes).rev())
     }
 
     /// The reply to an act, saying so when nothing came of it.
