@@ -384,7 +384,12 @@ pub enum Request {
     /// What a paste reads. The Mac's own clipboard is never touched.
     SetClipboard { text: String },
     /// Window size in points.
-    Resize { width: f32, height: f32 },
+    Resize {
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        observe: Observe,
+    },
     /// Save a PNG at `path`, or return it as base64 in `data` when `path` is absent.
     Screenshot {
         #[serde(default)]
@@ -396,7 +401,15 @@ pub enum Request {
         #[serde(default)]
         scale: Option<f32>,
     },
-    /// Frames until a shown widget's words or name hold `text`, or `max_ms` passes.
+    /// What changed since the last read, after the screen settles or `max_ms` passes. The next
+    /// diff runs from here.
+    Changes {
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// Frames until a shown widget's words or name hold `text`, or `max_ms` passes. The reply
+    /// is the rows that hold it; with `observe` as `none`, a status, and the next diff still
+    /// runs from the last read; as `scene`, the whole screen.
     WaitFor {
         text: String,
         /// Only a widget of this role, like `button` or `window`.
@@ -405,6 +418,8 @@ pub enum Request {
         /// Only a widget whose shown middle lies inside `[x, y, w, h]`.
         #[serde(default)]
         region: Option<[f32; 4]>,
+        #[serde(default)]
+        observe: Observe,
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
@@ -562,7 +577,8 @@ mod tests {
             resize,
             Request::Resize {
                 width: 640.5,
-                height: 480.25
+                height: 480.25,
+                observe: Observe::Diff,
             }
         );
     }

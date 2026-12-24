@@ -105,6 +105,7 @@ fn act(request: &Request) -> Option<(&'static str, Pointer)> {
         | Request::SetClipboard { .. }
         | Request::Resize { .. }
         | Request::Screenshot { .. }
+        | Request::Changes { .. }
         | Request::WaitFor { .. }
         | Request::Command { .. }
         | Request::Log { .. } => None,

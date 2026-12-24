@@ -344,6 +344,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::Swipe { max_ms, .. }
         | Request::Pinch { max_ms, .. }
         | Request::DropFiles { max_ms, .. }
+        | Request::Changes { max_ms }
         | Request::WaitFor { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
         Request::Info

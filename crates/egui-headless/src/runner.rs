@@ -515,7 +515,12 @@ impl<A: eframe::App> Runner<A> {
                 Ok(self.act(id, frames, observe, max_ms))
             }
             Request::SetClipboard { text } => Ok(self.set_clipboard(id, text)),
-            Request::Resize { width, height } => self.resize(id, width, height),
+            Request::Resize {
+                width,
+                height,
+                observe,
+            } => self.resize(id, width, height, observe),
+            Request::Changes { max_ms } => Ok(self.act(id, Vec::new(), Observe::Diff, max_ms)),
             Request::Screenshot {
                 path,
                 region,
@@ -525,6 +530,7 @@ impl<A: eframe::App> Runner<A> {
                 text,
                 role,
                 region,
+                observe,
                 max_ms,
             } => {
                 let wanted = Wanted {
@@ -532,7 +538,7 @@ impl<A: eframe::App> Runner<A> {
                     role: role.as_deref(),
                     region: region.map(region_rect),
                 };
-                self.wait_for(id, &wanted, max_ms)
+                self.wait_for(id, &wanted, observe, max_ms)
             }
             Request::Command {
                 name,
@@ -576,11 +582,17 @@ impl<A: eframe::App> Runner<A> {
 
     /// Resizes the window as a window manager would: within the sizes the app allows. The
     /// reply says when the window took another size than the one asked for.
-    fn resize(&mut self, id: u64, width: f32, height: f32) -> Result<Reply, Reply> {
+    fn resize(
+        &mut self,
+        id: u64,
+        width: f32,
+        height: f32,
+        observe: Observe,
+    ) -> Result<Reply, Reply> {
         check_size(width, height).map_err(|e| bad_request(id, e))?;
         let asked = egui::vec2(width, height);
         self.size = fit(asked, self.min_size, self.max_size);
-        let reply = self.act(id, Vec::new(), Observe::Diff, DEFAULT_MAX_MS);
+        let reply = self.act(id, Vec::new(), observe, DEFAULT_MAX_MS);
         Ok(match self.size == asked {
             true => reply,
             false => with_note(reply, &kept_note(asked, self.size)),
@@ -1024,6 +1036,11 @@ impl<A: eframe::App> Runner<A> {
         self.queue.extend(frames);
         self.play();
         let settled = self.settle(max_ms);
+        self.observed(id, observe, settled, focus)
+    }
+
+    /// The latest frame as `observe` asks: a status, a diff, or the whole scene.
+    fn observed(&mut self, id: u64, observe: Observe, settled: bool, focus: bool) -> Reply {
         match observe {
             Observe::None => {
                 let s = self.numbered(settled);
@@ -1457,14 +1474,25 @@ impl<A: eframe::App> Runner<A> {
         ))
     }
 
-    fn wait_for(&mut self, id: u64, wanted: &Wanted, max_ms: u64) -> Result<Reply, Reply> {
+    fn wait_for(
+        &mut self,
+        id: u64,
+        wanted: &Wanted,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
         let end = Instant::now() + Duration::from_millis(max_ms);
         loop {
             self.step_if_due();
             if self.latest.widgets.iter().any(|w| wanted.matches(w)) {
                 let settled = !self.repaint_soon();
-                let s = self.rebase(settled);
-                return Ok(read_reply(id, scene::find(&s, wanted.text), &s));
+                return Ok(match observe {
+                    Observe::Diff => {
+                        let s = self.rebase(settled);
+                        read_reply(id, scene::find(&s, wanted.text), &s)
+                    }
+                    Observe::None | Observe::Scene => self.observed(id, observe, settled, false),
+                });
             }
             if Instant::now() >= end {
                 return Err(Reply::err(
