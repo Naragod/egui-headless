@@ -351,6 +351,9 @@ pub struct SceneArgs {
     /// Words whole, not cut at 100 characters.
     #[serde(default)]
     pub full: bool,
+    /// Save all of it here as JSON, for a script.
+    #[serde(default)]
+    pub path: Option<String>,
     /// Most ms to wait for the screen to settle. Default 1500, at most 60000.
     #[serde(default)]
     pub max_ms: Option<u64>,
@@ -358,14 +361,37 @@ pub struct SceneArgs {
 
 impl ToRequest for SceneArgs {
     fn request(self) -> Result<Request, ArgError> {
+        let max_ms = max_ms(self.max_ms)?;
+        if let Some(path) = self.path.clone() {
+            if self.narrows() {
+                return Err(ArgError(
+                    "path saves the whole scene, so it goes with app and max_ms alone; filter the file".into(),
+                ));
+            }
+            return Ok(Request::SaveScene {
+                path: absolute(path),
+                max_ms,
+            });
+        }
         Ok(Request::Scene {
             format: self.format.into(),
             root: self.root,
             region: self.region,
             min_severity: self.min_severity.into(),
             full: self.full,
-            max_ms: max_ms(self.max_ms)?,
+            max_ms,
         })
+    }
+}
+
+impl SceneArgs {
+    /// Asks for part of the scene, or for its text in some form.
+    fn narrows(&self) -> bool {
+        self.root.is_some()
+            || self.region.is_some()
+            || self.full
+            || wire::Format::from(self.format) != wire::Format::default()
+            || wire::Severity::from(self.min_severity) != wire::Severity::default()
     }
 }
 
@@ -994,6 +1020,30 @@ mod tests {
                 max_ms: DEFAULT_MAX_MS
             }
         );
+    }
+
+    #[test]
+    fn a_scene_with_a_path_is_saved_whole() {
+        let Ok(Request::SaveScene { path, max_ms: 9 }) =
+            parse::<SceneArgs>(json!({"path": "s.json", "max_ms": 9}))
+        else {
+            panic!("wrong request")
+        };
+        assert!(std::path::Path::new(&path).is_absolute(), "{path}");
+        for part in [
+            json!({"root": "w1"}),
+            json!({"region": [1, 2, 3, 4]}),
+            json!({"format": "table"}),
+            json!({"full": true}),
+            json!({"min_severity": "warn"}),
+        ] {
+            let mut args = part.clone();
+            args["path"] = json!("s.json");
+            let Err(ArgError(why)) = parse::<SceneArgs>(args) else {
+                panic!("{part} should be refused")
+            };
+            assert!(why.starts_with("path saves the whole scene"), "{why}");
+        }
     }
 
     #[test]
