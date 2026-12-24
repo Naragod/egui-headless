@@ -220,6 +220,32 @@ fn root_reads_one_of_two_windows_with_the_same_title() {
 }
 
 #[test]
+fn root_reads_a_window_with_the_menu_open_over_it() {
+    let s = scene(|ui| {
+        Window::new("Card")
+            .fixed_pos(pos2(10.0, 10.0))
+            .show(ui.ctx(), |ui| {
+                let button = ui.button("Pick");
+                egui::Popup::from_response(&button)
+                    .open(true)
+                    .show(|ui| (0..8).for_each(|i| drop(ui.button(format!("Option {i}")))));
+            });
+    });
+    let card = s.widgets.iter().find(|w| w.is_window()).expect("a window");
+    let text = rows_in(
+        &s,
+        Filter {
+            root: Some(card.r#ref.clone()),
+            ..Filter::default()
+        },
+    );
+    assert!(
+        text.contains("Option 0") && text.contains("Option 7"),
+        "{text}"
+    );
+}
+
+#[test]
 fn root_reads_a_window_and_region_reads_a_box() {
     let s = scene(|ui| {
         ui.label("Accounts");
