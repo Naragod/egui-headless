@@ -10,8 +10,10 @@ mod reads;
 mod reply;
 
 use crate::app::Command;
+use crate::bars::{self, Bars, SafeArea};
 use crate::input::{self, FrameInput};
 use crate::journal;
+use crate::keyboard::Keyboard;
 use crate::options::{Options, check_size};
 use crate::protocol::{
     DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Surface, Target,
@@ -94,6 +96,10 @@ pub(crate) struct Runner<A> {
     system_theme: Option<egui::Theme>,
     /// What the run tests, when it named one.
     surface: Option<Surface>,
+    /// How it treats the device's bars.
+    safe_area: SafeArea,
+    /// The device's keyboard, as the next frame finds it.
+    keyboard: Keyboard,
     /// What the frames since the last request came in showed.
     turn: Turn,
     /// Refs a reply that went out printed: the ones the agent can know from this run.
@@ -123,6 +129,7 @@ impl<A: eframe::App> Runner<A> {
         build: impl FnOnce(&eframe::CreationContext<'_>) -> A,
         commands: Vec<Command<A>>,
         options: &Options,
+        safe_area: SafeArea,
         tx: Sender<Msg>,
         shared: Arc<Shared>,
     ) -> Result<Self, String> {
@@ -175,6 +182,8 @@ impl<A: eframe::App> Runner<A> {
             frame_ms: 0.0,
             system_theme: options.system_theme,
             surface: options.surface,
+            safe_area,
+            keyboard: Keyboard::default(),
             turn: Turn::default(),
             printed: HashSet::new(),
         })
@@ -483,6 +492,11 @@ impl<A: eframe::App> Runner<A> {
             [one] => *one,
             _ => self.pointed_with,
         }
+    }
+
+    /// The bars and keyboard the device lays over the app; `None` where it has none.
+    fn bars(&self) -> Option<Bars> {
+        bars::bars(self.surface, self.size).filter(|_| self.safe_area.shown)
     }
 
     /// Whether the run's shortcut key is Cmd.

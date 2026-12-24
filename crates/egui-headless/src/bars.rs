@@ -6,6 +6,15 @@ use crate::scene::{Cover, CoverKind};
 use egui::epaint::MarginF32;
 use egui::{Rect, SafeAreaInsets, Vec2};
 
+/// How a run treats the device's bars.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SafeArea {
+    /// The app said it keeps clear of them, so it is told where they are.
+    pub told: bool,
+    /// The run has them at all.
+    pub shown: bool,
+}
+
 /// The sides a device keeps for itself, in the host's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bars {
@@ -90,18 +99,20 @@ fn tablet(size: Vec2) -> Bars {
 }
 
 impl Bars {
-    /// What an app at `zoom` is told to keep clear of, in its own points. The keyboard's height
-    /// holds the bar under it, so the bottom is the larger of the two.
-    pub fn insets(&self, zoom: f32, keyboard_up: bool) -> SafeAreaInsets {
+    /// What an app at `zoom` in a window of `size` is told to keep clear of, in its own points.
+    /// The keyboard's height holds the bar under it, so the bottom is the larger of the two. A
+    /// tiny window leaves no room, never less: egui panics on a negative width.
+    pub fn insets(&self, size: Vec2, zoom: f32, keyboard_up: bool) -> SafeAreaInsets {
         let bottom = match keyboard_up {
             true => self.bottom.max(self.keyboard),
             false => self.bottom,
         };
+        let (left, top) = (self.left.min(size.x), self.top.min(size.y));
         SafeAreaInsets(MarginF32 {
-            left: self.left / zoom,
-            right: self.right / zoom,
-            top: self.top / zoom,
-            bottom: bottom / zoom,
+            left: left / zoom,
+            right: self.right.min(size.x - left) / zoom,
+            top: top / zoom,
+            bottom: bottom.min(size.y - top) / zoom,
         })
     }
 
@@ -179,7 +190,7 @@ mod tests {
         let keyboard = (CoverKind::Keyboard, boxed(0.0, 160.0, 780.0, 360.0), false);
         let size = vec2(780.0, 360.0);
         assert_eq!(covers(&b, size, 1.0, true), [keyboard, status, buttons]);
-        let told = b.insets(1.0, false).0;
+        let told = b.insets(size, 1.0, false).0;
         assert_eq!([told.left, told.right], [27.0, 48.0], "the camera strip");
     }
 
@@ -203,12 +214,22 @@ mod tests {
     fn the_app_is_told_the_larger_of_the_bar_and_the_keyboard() {
         let b = on(Surface::Phone, 360.0, 780.0);
         let sides = |zoom, up| {
-            let m = b.insets(zoom, up).0;
+            let m = b.insets(vec2(360.0, 780.0), zoom, up).0;
             [m.top, m.bottom]
         };
         assert_eq!(sides(1.0, false), [27.0, 48.0]);
         assert_eq!(sides(1.0, true), [27.0, 342.0]);
         assert_eq!(sides(1.25, false), [21.6, 38.4], "a zoomed app's points");
+    }
+
+    #[test]
+    fn a_tiny_window_is_left_no_less_than_nothing() {
+        let size = vec2(60.0, 40.0);
+        let window = Rect::from_min_size(Pos2::ZERO, size);
+        for up in [false, true] {
+            let left = window - on(Surface::Phone, 60.0, 40.0).insets(size, 1.0, up);
+            assert!(left.width() >= 0.0 && left.height() >= 0.0, "{left:?}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The builder an app's `main` calls: `egui_headless::app(name, build).command(..).run()`.
 
+use crate::bars::SafeArea;
 use crate::journal;
 use crate::options::{self, Options};
 use crate::protocol::{PROTOCOL_VERSION, READY_ENV, Ready, Surface};
@@ -34,6 +35,7 @@ pub struct HeadlessApp<A> {
     build: Build<A>,
     commands: Vec<Command<A>>,
     options: Options,
+    knows_safe_area: bool,
 }
 
 /// Starts building an app that runs off screen. `build` gets the same creation context
@@ -47,6 +49,7 @@ pub fn app<A: eframe::App + 'static>(
         build: Box::new(build),
         commands: Vec::new(),
         options: Options::default(),
+        knows_safe_area: false,
     }
 }
 
@@ -93,6 +96,16 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
         self
     }
 
+    /// Says the app's phone build tells egui where the system's bars and keyboard are. A phone
+    /// or tablet run then fills `RawInput::safe_area_insets` on every frame, before the app's
+    /// `raw_input_hook`, and the app has to lay out in `Context::content_rect`. Without this
+    /// the app is told nothing, as stock egui 0.38 on Android. See also
+    /// [`crate::keyboard_up`].
+    pub fn knows_safe_area(mut self) -> Self {
+        self.knows_safe_area = true;
+        self
+    }
+
     /// Runs the app off screen until its stdin closes or it panics on the UI thread. When
     /// stdin closes, `run` returns, so `main` unwinds and the app is dropped; if the UI thread
     /// is held, the process ends after a short grace instead. eframe's `save` and `on_exit`
@@ -102,10 +115,12 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
     /// `eframe::run_native`. Start-up failures (a bad setting, a non-loopback address, a port in
     /// use, an unwritable ready file, no GPU adapter) come back as `eframe::Error::AppCreation`.
     pub fn run(self) -> eframe::Result {
-        let options = self
-            .options
-            .with_env(|k| std::env::var(k).ok())
-            .map_err(startup)?;
+        let var = |k: &str| std::env::var(k).ok();
+        let options = self.options.with_env(var).map_err(startup)?;
+        let safe_area = SafeArea {
+            told: self.knows_safe_area,
+            shown: options::bars_shown(var).map_err(startup)?,
+        };
         // A ready file from an earlier run must never be read as this one's.
         if let Some(path) = std::env::var_os(READY_ENV) {
             let _ = std::fs::remove_file(path);
@@ -124,6 +139,7 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
             self.build,
             self.commands,
             &options,
+            safe_area,
             tx.clone(),
             Arc::clone(&shared),
         )

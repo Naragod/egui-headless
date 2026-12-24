@@ -36,7 +36,9 @@ mod surface;
 #[cfg(feature = "runner")]
 pub use app::{HeadlessApp, app};
 #[cfg(feature = "runner")]
-pub use options::{ADDR_ENV, Options, PIXELS_PER_POINT_ENV, THEME_ENV, TOKEN_ENV};
+pub use keyboard::keyboard_up;
+#[cfg(feature = "runner")]
+pub use options::{ADDR_ENV, BARS_ENV, Options, PIXELS_PER_POINT_ENV, THEME_ENV, TOKEN_ENV};
 /// Re-exported so a command's types match the ones `.command(..)` takes.
 #[cfg(feature = "runner")]
 pub use {anyhow, serde_json};

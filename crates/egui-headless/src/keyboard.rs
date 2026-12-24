@@ -1,10 +1,25 @@
-//! When a phone's keyboard is up, from what each frame says. Pure.
+//! When a phone's keyboard is up, from what each frame says.
 
-use egui::Id;
+use egui::{Context, Id};
 
 /// How many frames in a row with no ask for text drop the keyboard: a tap from one field to
 /// the next clears egui's ask for a frame.
 const QUIET: u8 = 3;
+
+/// Whether the phone's or tablet's keyboard is up over the app, for an app that changes its
+/// page by it. False on any other run, and in a window.
+pub fn keyboard_up(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(told_at())).unwrap_or(false)
+}
+
+/// Tells the app what [`keyboard_up`] says from here on, until its memory is cleared.
+pub(crate) fn tell(ctx: &Context, up: bool) {
+    ctx.data_mut(|d| d.insert_temp(told_at(), up));
+}
+
+fn told_at() -> Id {
+    Id::unique("egui_headless keyboard up")
+}
 
 /// What a frame asked of the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +29,16 @@ pub(crate) enum Ask {
     Text,
     /// A field that takes text wants its input started over, as on a tap in it.
     Again,
+}
+
+impl Ask {
+    pub fn of(ime: Option<&egui::output::IMEOutput>) -> Self {
+        match ime {
+            None => Self::Nothing,
+            Some(ime) if ime.should_interrupt_composition => Self::Again,
+            Some(_) => Self::Text,
+        }
+    }
 }
 
 /// What a frame showed.
@@ -38,6 +63,8 @@ pub(crate) struct Keyboard {
     field: Option<Id>,
     /// Frames in a row that asked for nothing.
     quiet: u8,
+    /// The field Back closed it over, while that field keeps focus.
+    closed_on: Option<Id>,
 }
 
 impl Keyboard {
@@ -56,7 +83,9 @@ impl Keyboard {
             true => 0,
             false => self.quiet.saturating_add(1),
         };
-        let anew = seen.ask == Ask::Again || (asks && !self.asked);
+        // The room Back gives a page may bring the field into view again, which is no new ask.
+        let closed_on = self.closed_on.filter(|f| seen.focus == Some(*f));
+        let anew = seen.ask == Ask::Again || (asks && !self.asked && closed_on.is_none());
         let let_go = quiet >= QUIET && (field.is_none() || seen.focus != field);
         let wanted = anew || (self.wanted && !let_go);
         Self {
@@ -68,6 +97,7 @@ impl Keyboard {
             asked: asks,
             field,
             quiet,
+            closed_on: closed_on.filter(|_| !anew),
         }
     }
 
@@ -76,6 +106,7 @@ impl Keyboard {
         Self {
             up: false,
             wanted: false,
+            closed_on: self.field,
             ..self
         }
     }
@@ -162,8 +193,14 @@ mod tests {
         assert_eq!(ups, [false; 3]);
         let again = seen(Ask::Again, Some("name"));
         assert!(closed.after(&again).is_up());
-        let next = [seen(Ask::Nothing, Some("city")), still];
-        assert_eq!(run(closed, &next).1, [false, true]);
+        let gone = seen(Ask::Nothing, Some("name"));
+        assert_eq!(
+            run(closed, &[gone, still]).1,
+            [false; 2],
+            "the same field, back in view"
+        );
+        let elsewhere = [seen(Ask::Nothing, Some("city")), still];
+        assert_eq!(run(closed, &elsewhere).1, [false, true]);
     }
 
     #[test]

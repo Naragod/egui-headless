@@ -13,6 +13,9 @@ pub const TOKEN_ENV: &str = "EGUI_HEADLESS_TOKEN";
 /// The host's light or dark mode as the app sees it: `light` or `dark`.
 pub const THEME_ENV: &str = "EGUI_HEADLESS_THEME";
 
+/// `none` runs a phone or tablet with no bars and no keyboard.
+pub const BARS_ENV: &str = "EGUI_HEADLESS_BARS";
+
 /// The largest side, in points, a window may have.
 const MAX_SIDE: f32 = 16_384.0;
 
@@ -104,6 +107,15 @@ impl Options {
             return Err("token: must not be empty; leave it None to draw a random one".into());
         }
         Ok(())
+    }
+}
+
+/// Whether a phone or tablet run has its bars and keyboard.
+pub(crate) fn bars_shown(var: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    match var(BARS_ENV).as_deref() {
+        None | Some("") => Ok(true),
+        Some("none") => Ok(false),
+        Some(v) => Err(format!("{BARS_ENV}={v}: expected none")),
     }
 }
 
@@ -337,6 +349,17 @@ mod tests {
             Options::default()
                 .with_env(env(&[(THEME_ENV, "sepia")]))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn the_bars_show_unless_the_setting_says_none() {
+        let shown = |v: &'static str| bars_shown(env(&[(BARS_ENV, v)]));
+        assert_eq!(bars_shown(env(&[])), Ok(true));
+        assert_eq!([shown(""), shown("none")], [Ok(true), Ok(false)]);
+        assert_eq!(
+            shown("off"),
+            Err("EGUI_HEADLESS_BARS=off: expected none".into())
         );
     }
 

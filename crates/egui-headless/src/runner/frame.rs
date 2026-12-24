@@ -4,6 +4,7 @@
 use super::{Deadline, Runner};
 use crate::input::FrameInput;
 use crate::journal::{Journal, lock};
+use crate::keyboard::{self, Ask, Seen};
 use crate::scene::{self, Scene};
 use crate::server::Msg;
 use crate::surface::{self, Pointer};
@@ -25,6 +26,7 @@ impl<A: eframe::App> Runner<A> {
         let input = self.queue.pop_front().unwrap_or_default();
         self.note_pointer(&input.events);
         let raw = self.raw_input(input);
+        keyboard::tell(&self.ctx, self.keyboard.is_up());
         let mut out = self.run_app(raw);
         self.take_textures(&mut out.textures_delta);
         self.keep_platform_output(&mut out);
@@ -35,6 +37,24 @@ impl<A: eframe::App> Runner<A> {
         self.latest = scene;
         self.note_seen();
         self.last_output = out;
+        self.move_keyboard();
+    }
+
+    /// Raises or drops the device's keyboard by what the last frame showed, for the next one.
+    fn move_keyboard(&mut self) {
+        if self.bars().is_none() {
+            return;
+        }
+        let seen = Seen {
+            ask: Ask::of(self.last_output.platform_output.ime.as_ref()),
+            focus: self.ctx.memory(|m| m.focused()),
+            finger_down: self.ctx.input(|i| i.pointer.any_down() || i.any_touches()),
+        };
+        let was = self.keyboard;
+        self.keyboard = was.after(&seen);
+        if self.keyboard.is_up() != was.is_up() || self.keyboard.is_counting(seen.focus) {
+            self.ctx.request_repaint();
+        }
     }
 
     /// Hands the frame's textures to the renderer. The ones it lets go of are freed a frame
@@ -96,6 +116,12 @@ impl<A: eframe::App> Runner<A> {
         Rect::from_min_size(Pos2::ZERO, self.size / self.ctx.zoom_factor())
     }
 
+    /// What the app is told to keep clear of, when it asks to be told.
+    fn insets(&self) -> Option<egui::SafeAreaInsets> {
+        let bars = self.bars().filter(|_| self.safe_area.told)?;
+        Some(bars.insets(self.size, self.ctx.zoom_factor(), self.keyboard.is_up()))
+    }
+
     fn raw_input(&self, input: FrameInput) -> egui::RawInput {
         let screen = self.window();
         let mut raw = egui::RawInput {
@@ -108,6 +134,7 @@ impl<A: eframe::App> Runner<A> {
             dropped_files: input.dropped,
             focused: true,
             system_theme: self.system_theme,
+            safe_area_insets: self.insets(),
             ..egui::RawInput::default()
         };
         let viewport = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
