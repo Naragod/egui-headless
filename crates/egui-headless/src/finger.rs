@@ -1,7 +1,7 @@
 //! A finger's acts as egui input: the events a touch screen makes, in the order egui's winit
 //! backend sends them (egui-winit 0.38, `State::on_touch`).
 
-use crate::input::{FrameInput, path_legs};
+use crate::input::{self, FrameInput, path_legs};
 use egui::{Event, Pos2, Rect, TouchPhase, Vec2};
 
 /// The first finger down, which moves the pointer too.
@@ -138,13 +138,13 @@ fn events(finger: u64, phase: TouchPhase, at: Pos2, pointer: Vec<Event>) -> Vec<
     }
 }
 
-fn primary(pos: Pos2, pressed: bool) -> Event {
-    Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
+fn primary(at: Pos2, pressed: bool) -> Event {
+    input::pointer(
+        at,
+        egui::PointerButton::Primary,
         pressed,
-        modifiers: egui::Modifiers::NONE,
-    }
+        egui::Modifiers::NONE,
+    )
 }
 
 #[cfg(test)]
