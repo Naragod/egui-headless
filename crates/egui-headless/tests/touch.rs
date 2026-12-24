@@ -215,6 +215,16 @@ fn a_tooltip_shows_under_a_held_finger_and_goes_with_it() {
 }
 
 #[test]
+fn a_hold_right_after_a_tap_still_shows_a_tooltip() {
+    let (_app, mut c) = page("phone");
+    let press = c.ref_of("button", "Press");
+    let tip = c.ref_of("button", "Tip");
+    c.ok(json!({ "op": "tap", "target": by_ref(&press), "observe": "none" }));
+    let reply = c.ok(json!({ "op": "hold", "target": by_ref(&tip) })).text;
+    assert!(reply.contains("Touch tip"), "{reply}");
+}
+
+#[test]
 fn a_held_picture_shows_the_pressed_look() {
     let (app, mut c) = page("phone");
     let button = find(&c.table(), "button", "Press").clone();
