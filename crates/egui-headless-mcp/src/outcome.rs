@@ -83,10 +83,12 @@ pub fn reply_result(reply: Reply) -> CallToolResult {
 }
 
 /// Where focus went after a key step of a batch that read nothing back, as one line:
-/// `step 2 focus wkrwas4 button "Help"`. A Tab walk in one batch keeps every stop.
+/// `step 2 focus wkrwas4 button "Help"`. A Tab walk in one batch keeps every stop. A note the
+/// step gave, as when it closed a phone's keyboard, goes on a line ahead of it.
 pub fn key_stop(index: usize, status: &str) -> String {
     let focus = status.split_once(" · focus ").map_or("unknown", |(_, f)| f);
-    format!("step {} focus {focus}", index + 1)
+    let stop = format!("step {} focus {focus}", index + 1);
+    act_lines(index, status).map_or(stop.clone(), |said| format!("{said}\n{stop}"))
 }
 
 /// What a step of a batch that read nothing back still said beside its status: what showed
@@ -226,6 +228,11 @@ mod tests {
         assert_eq!(
             key_stop(0, "ok · scene 5 · settled"),
             "step 1 focus unknown"
+        );
+        let back = "closed the keyboard; the app got no key\nok · scene 5 · settled · focus none";
+        assert_eq!(
+            key_stop(0, back),
+            "step 1: closed the keyboard; the app got no key\nstep 1 focus none"
         );
     }
 
