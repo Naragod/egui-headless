@@ -709,6 +709,10 @@ impl Apps {
     pub async fn stop_all(&self) {
         let all: Vec<Arc<App>> = std::mem::take(&mut *lock(&self.list));
         terminate(&all.iter().map(Arc::as_ref).collect::<Vec<_>>()).await;
+        // A start still waiting on an app holds its folder past this list.
+        for launch in all.iter().filter_map(|app| app.launch.as_ref()) {
+            let _ = std::fs::remove_dir_all(launch.dir.path());
+        }
     }
 
     pub fn list(&self) -> String {
