@@ -307,6 +307,25 @@ mod tests {
     }
 
     #[test]
+    fn the_first_cover_is_laid_on_top() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1.0, 1.0));
+        let cover = |kind| Cover {
+            kind,
+            rect,
+            read: true,
+        };
+        let covers = [CoverKind::ButtonBar, CoverKind::Keyboard].map(cover);
+        let mut image = image::RgbaImage::new(1, 1);
+        lay_covers(&mut image, &covers, 1.0);
+        let gray = egui::lerp(KEYBOARD[0]..=BAR[0], BAR_SHARE).round() as u8;
+        assert_eq!(
+            image.get_pixel(0, 0).0[0],
+            gray,
+            "the bar over the keyboard"
+        );
+    }
+
+    #[test]
     fn a_scale_sizes_the_picture_within_its_bounds() {
         assert_eq!(picture_scale(None), Ok(1.0));
         assert_eq!(picture_scale(Some(0.5)), Ok(0.5));
