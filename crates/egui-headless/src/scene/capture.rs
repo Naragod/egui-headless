@@ -17,7 +17,7 @@ impl GlyphCheck {
         Self(Arc::new(has_glyph))
     }
 
-    /// Ask `ctx`'s fonts. Call [`build`] outside any `Context` closure, as this locks it.
+    /// Ask `ctx`'s fonts. Call `build` outside any `Context` closure, as this locks it.
     pub fn from_context(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
         Self::new(move |family, c| {
