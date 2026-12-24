@@ -1,6 +1,6 @@
 ---
 name: egui-headless
-description: Test an egui or eframe app off screen with the egui-headless MCP tools. Read the screen as text rows with refs, click and type by ref, check layout flags. Use when asked to test the UI, check the screen, try a change in the app, find layout faults, or run an egui app headless.
+description: Test an egui or eframe app off screen with the egui-headless MCP tools. Read the screen as text rows with refs, click and type by name or ref, check layout flags. Use when asked to test the UI, check the screen, try a change in the app, find layout faults, or run an egui app headless.
 ---
 
 # Test an egui app with egui-headless
@@ -12,9 +12,9 @@ The `egui-headless` MCP tools run the app with no window. The screen comes back 
 1. `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. On `building`, call it again with the same arguments. Testing a phone, tablet, or Windows look? Name it: `"surface": "phone"`.
 2. `app_commands`, then `app_command {"name": "seed", "args": {"n": 20}}` to load data, if the app has such a command.
 3. `ui_scene` once. Learn the refs: `w33gpkw:button "Delete"`. A ref is `w` plus six letters or digits.
-4. Act by ref: `ui_click {"ref": "w33gpkw"}`, `ui_type_text {"ref": "...", "text": "..."}`, `ui_press_key {"key": "Enter"}`. Each returns a diff: `+` new, `-` gone, `~` changed.
+4. Act by name: `ui_click {"name": "Add"}`, `ui_type_text {"name": "New task", "text": "..."}`. When two share a name, act by ref: `{"ref": "w33gpkw"}`. Then `ui_press_key {"key": "Enter"}`. Each returns a diff: `+` new, `-` gone, `~` changed.
 5. Check the diff did what the change should do. Check `! new` flag lines.
-6. After a click that starts slow work: `ui_wait_for {"text": "Saved", "max_ms": 5000}`.
+6. After a click that starts slow work: `ui_wait_for {"text": "Saved", "max_ms": 5000}`. After a delete: `{"text": "Buy milk", "gone": true}`.
 7. `ui_find {"text": "..."}` for later reads. It is the cheapest, and it reaches rows scrolled out of view.
 8. `app_stop`.
 
@@ -23,6 +23,8 @@ The `egui-headless` MCP tools run the app with no window. The screen comes back 
 Each call is a turn, and each turn reads the whole talk again. Fewer calls save more than shorter replies.
 
 - Put steps that go together in one `ui_batch`: a Tab walk, fill and submit, open then check then close. Steps before the last read nothing; one reply comes back. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- A name saves the `ui_find` for a ref, and reaches what an earlier step of the batch opened. The reply opens with the control it used. It is refused when two fit, with their refs.
+- A batch that ends in a few `ui_wait_for` steps is a list of checks. It stops at the first that fails; each line names the row that proves it.
 - A batch that fails says `steps 1 to 2 ran; step 4 did not`, then what those steps changed. Do not send them again; go on from the one that failed.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`. A whole scene is about 900 tokens on a small app and 3,900 on a busy page.
 - `most of the page changed: 4 new, 89 gone` is a summary: the diff would have run longer than the scene. It keeps focus, the first new rows, and every new flag. Read the part you need next.
@@ -56,8 +58,9 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - After `ui_press_key`, the `focus` line names the widget the next key reaches.
 - `no changes: the click was sent to ...` means the act landed and nothing came of it. A color or a chart line can still change with no row to show it: picture the region.
 - A ref from an earlier run works once the app restarts, with a `note:` on what it names now. One of several alike is refused until you read the screen.
+- `gone` counts rows scrolled out of view, and words left in a field. Read its `note:` lines: a list not laid out in full, or words this run never saw.
 - New words make a new ref. After a change, take refs from the diff, not from memory.
-- A batch: `{"steps": [{"tool": "ui_type_text", "ref": "...", "text": "Milk"}, {"tool": "ui_press_key", "key": "Enter"}]}`. `app` and `observe` go on the batch, not a step.
+- A batch: `{"steps": [{"tool": "ui_type_text", "name": "New task", "text": "Milk"}, {"tool": "ui_press_key", "key": "Enter"}]}`. `app` and `observe` go on the batch, not a step.
 
 ## Errors
 
@@ -69,7 +72,7 @@ Each failure starts with its kind.
 | `bad_request` | Read the words: use the tool they name, scroll, resize, close a window, or use a ref from a scene |
 | `bad_args` | Fix the argument the words name |
 | `ui_blocked` | `running`: wait, then read; do not send again. `dropped`: send again after a read answers |
-| `timeout` | The words never showed in `max_ms` (at most 60000) |
+| `timeout` | The words never showed, or never went, in `max_ms` (at most 60000). The reply names the closest row |
 | `exited`, `panicked` | Read the stderr tail; `app_log` has more |
 | `no_app`, `building` | `app_start`, or call it again |
 | `no_reply` | Do not send it again; `ui_scene` shows what it did |

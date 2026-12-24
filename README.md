@@ -87,13 +87,13 @@ Then ask the agent: "Start my app with `cargo run`, add a row, and check the cou
 | `ui_find` | Read the rows that hold some words |
 | `ui_edges` | List the left and right edges boxes share, and edges a few points off one |
 | `ui_screenshot` | Take a picture of the window or a part of it, for color, icons, and charts |
-| `ui_click`, `ui_hover` | Point at a ref. A hover names the tooltip it shows |
+| `ui_click`, `ui_hover` | Point at a control by its name or ref. A hover names the tooltip it shows |
 | `ui_hover_many` | Hover many refs or points in one call, each with its tooltip |
 | `ui_type_text`, `ui_press_key` | Type words, or press a key |
 | `ui_scroll`, `ui_drag` | Scroll a list, or drag a slider |
 | `ui_tap`, `ui_hold` | Tap with a finger, or hold one still for a long press |
 | `ui_swipe`, `ui_pinch` | Swipe a finger, as down a list, or zoom with two |
-| `ui_resize`, `ui_wait_for` | Change the window size, or wait for words to show |
+| `ui_resize`, `ui_wait_for` | Change the window size, or wait for words to show or go |
 | `ui_drop_files`, `ui_set_clipboard` | Drop in files, or set what a paste reads |
 | `ui_batch` | Run a few steps in one call |
 

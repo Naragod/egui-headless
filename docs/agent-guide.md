@@ -7,10 +7,10 @@ This guide is for an AI agent that tests a change to an egui or eframe app. It a
 1. **Start.** `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. Give a size, so the layout is the same each run. If it returns `building`, call it again with the same arguments. To test a phone, tablet, or Windows look, [name the surface](#phones-tablets-and-windows).
 2. **Set up.** `app_commands` lists what the app offers, like `seed`. Use them to load data quickly instead of clicking it in.
 3. **Read.** `ui_scene` once, to learn the refs. After that, `ui_find {"text": "..."}` reads just the rows you care about.
-4. **Act.** `ui_click`, `ui_type_text`, `ui_press_key`, and the rest. Each one returns a diff: what changed since your last read. Put steps that go together in one `ui_batch`.
+4. **Act.** `ui_click`, `ui_type_text`, `ui_press_key`, and the rest, [by name](#acts-by-name) or by ref. Each one returns a diff: what changed since your last read. Put steps that go together in one `ui_batch`.
 5. **Check the diff.** Did the thing you expected show up? Did anything else change?
 6. **Check the flags.** A line that starts with `! new` is a fault this step caused.
-7. **Wait when the app is slow.** After a click that starts work, `ui_wait_for {"text": "Saved", "max_ms": 5000}`. Add `"role": "label"` or a `"region"` when the same words may show elsewhere, like in a side bar.
+7. **Wait when the app is slow.** After a click that starts work, `ui_wait_for {"text": "Saved", "max_ms": 5000}`. Add `"role": "label"` or a `"region"` when the same words may show elsewhere, like in a side bar. After a delete, `"gone": true` [waits for words to go](#waits).
 8. **Take a picture when the text cannot answer.** A wrong color, a chart's bars, an icon, or a last proof. `ui_screenshot`, with a `region` for the part you need. Never take one to read words; the scene gives them.
 9. **Stop.** `app_stop`.
 
@@ -179,6 +179,56 @@ A list that lays out only the rows in view, like one drawn with `ScrollArea::sho
 | `full` | `true` | Words whole. Past 100 characters they are cut with `[...]` otherwise. `ui_find` takes it too |
 
 Words drawn see-through while the pointer rests on the window, in a colour other words show at least twice as solid, read `faded`: a chart hover that fades the other bars to pick one out. They skip the contrast check, since they step back on purpose. Words on a disabled control never read faded.
+
+## Acts by name
+
+`ui_click`, `ui_tap`, `ui_hold`, `ui_hover`, and `ui_type_text` take a `name` in place of a ref or a point. The app finds the control on the current screen, so there is no `ui_find` first, and a batch can act on what an earlier step opened:
+
+```
+ui_batch {"steps": [
+  {"tool": "ui_type_text", "name": "New task", "text": "Eggs"},
+  {"tool": "ui_click", "name": "Add"},
+  {"tool": "ui_wait_for", "text": "Eggs", "role": "textinput", "gone": true},
+  {"tool": "ui_wait_for", "text": "5 open"}]}
+```
+
+```
+step 1: name "New task" is wbmdcxp textinput "New task" y33 @69-309
+step 2: name "Add" is w5ri568 button "Add" y33 @520-559
+step 3 gone: "Eggs"
+step 4 found "5 open": w7hnzqp label "5 open" y57 @8-48
+scene 8 since 2 · settled
+...
+```
+
+- A name is the words a row prints in quotes. Case and runs of space are ignored. A value, like the `="Home"` of a picker, is no name.
+- The reply opens with the control it used, and its ref.
+- A control with this very name comes first. If there is none, the app waits for the screen to settle. Then a control whose name holds the words will do.
+- `ui_type_text` looks at fields alone, the others at controls alone. A plain label is neither.
+- Two or more fit: none is used, and the reply lists them. Give one's ref, or add a `"role"`:
+
+```
+bad_request: 4 controls fit the name "Delete", so none was used: w33gpkw button "Delete" y86 @136-190 · w3z3d9b button "Delete" y110 @183-238 · w2bq2an button "Delete" y135 @267-322 · wctku69 button "Delete" y160 @189-244. Give the ref of one
+```
+
+- Controls scrolled out of view count too, marked `(hidden)`. When the one that fits is out of view, disabled, or covered, the act is refused as it is by ref.
+- None fits: `no control is named "Remove"`, then the closest ones. A field with a plain label beside it has no name of its own; the reply gives its ref.
+- A button that shows its shortcut has it in its name, like `button "Add a task Enter"`. `"Add a task"` still finds it, as long as no other name holds those words.
+- `ui_scroll`, `ui_swipe`, `ui_pinch`, `ui_drag`, and `ui_hover_many` take refs and points alone.
+
+## Waits
+
+`ui_wait_for {"text": "Saved"}` waits until a shown widget holds the words, even on a screen that still moves. It never cuts a number: `2 open` does not match `12 open`. Parts of words do match.
+
+With `"gone": true` it waits until no widget holds them:
+
+- A row scrolled out of view is still there. So are words left in a field; `"role": "label"` leaves the field out.
+- It looks each time the screen settles, so the click before it has done its work. Work that lands later can still bring the words back. Wait first for something that work shows, then for what should be gone.
+- `note: the list at y86-306 runs on 900 pt below with nothing laid out; scroll it to be sure`: the words may be on a row the app has not laid out.
+- `note: nothing this run remembers held "Buy mlk"; check the spelling`: words that never showed are always gone.
+- It takes no `region`, as a row can scroll out of one.
+
+A `timeout` names what came closest, or what still holds the words. A batch of waits is a list of checks: it stops at the first that fails, and each line gives its proof.
 
 ## How to read a diff
 
@@ -496,10 +546,10 @@ Every failed call starts with a kind, then words. The words say what happened an
 | Kind | Means | What to do |
 |---|---|---|
 | `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...`. In a batch, no step ran | Fix the argument |
-| `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window or a phone's bars or keyboard, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
+| `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window or a phone's bars or keyboard, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or no control, or more than one, has the `name`. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
 | `ref_gone` | The ref named something that changed or left. The words list refs with the same words | Read the scene again, or use a listed ref |
 | `ui_blocked` | The app's own code held its UI thread for 2 s, like a file dialog or a long task | `running`: it will finish; do not send it again. `dropped`: it never ran; send it again after a read answers |
-| `timeout` | `ui_wait_for` saw no such words in `max_ms` | Check the words, give a longer `max_ms`, or read the scene |
+| `timeout` | `ui_wait_for` saw no such words in `max_ms`, or with `gone` still saw them | Check the words, give a longer `max_ms`, or read the scene |
 | `unknown_command` | No app command by that name. The words list the ones there are | Use a listed name |
 | `command_failed` | The app's command returned an error, like `n must be at most 10000; got 20000` | Fix its `args` |
 | `no_app` | No app is running, or none by that name | `app_start` first, or check `app` |
@@ -552,7 +602,7 @@ The demo numbers are characters over 4, an estimate.
 
 Tips:
 
-- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply says `step 3 found "Saved"`, then what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply says `step 3 found "Saved": wivx7xt label "Saved" y57 @8-48`, then what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
 - Grade many hovers with one `ui_hover_many`, not a `ui_hover` each.
 - Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
@@ -669,8 +719,9 @@ Connect to `addr` over TCP. Send one JSON line per request, with the token, an `
 → {"token": "c767…", "id": 2, "op": "click", "target": {"ref": "wkrwas4"}}
 → {"token": "c767…", "id": 3, "op": "click", "target": {"point": [80, 18]}, "observe": "none"}
 → {"token": "c767…", "id": 4, "op": "type_text", "target": {"ref": "wbmdcxp"}, "text": "Pay rent"}
-→ {"token": "c767…", "id": 5, "op": "press_key", "key": "Enter"}
-→ {"token": "c767…", "id": 6, "op": "command", "name": "seed", "args": {"n": 3}}
+→ {"token": "c767…", "id": 5, "op": "click", "target": {"named": {"name": "Add", "role": "button"}}}
+→ {"token": "c767…", "id": 6, "op": "press_key", "key": "Enter"}
+→ {"token": "c767…", "id": 7, "op": "command", "name": "seed", "args": {"n": 3}}
 ```
 
-The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `changes`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
+The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `changes`, `wait_for`, `wait_gone`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
