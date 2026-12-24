@@ -69,5 +69,8 @@ Each failure starts with its kind.
 | `timeout` | The words never showed in `max_ms` (at most 60000) |
 | `exited`, `panicked` | Read the stderr tail; `app_log` has more |
 | `no_app`, `building` | `app_start`, or call it again |
+| `no_reply` | Do not send it again; `ui_scene` shows what it did |
+| `spawn_failed` | Fix `command`, `args`, or `cwd` |
+| `name_taken` | `app_list`, then start again or pick another `app` name |
 
 The full guide: `docs/agent-guide.md` in the egui-headless repo.
