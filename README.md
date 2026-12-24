@@ -42,7 +42,7 @@ scene 3 since 2 · settled
 
 ```sh
 cargo add egui-headless
-cargo install egui-headless-mcp
+cargo install egui-headless-mcp --locked
 claude mcp add egui-headless -- egui-headless-mcp
 ```
 
