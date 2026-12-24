@@ -108,7 +108,7 @@ fn shortcut(key: Key, m: egui::Modifiers, windows: bool) -> Option<Shortcut> {
         Key::Insert if windows && m.shift => return Some(Shortcut::Paste),
         _ => {}
     }
-    if !m.command || m.alt {
+    if !m.command_only() {
         return None;
     }
     match key {
@@ -319,13 +319,17 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_shortcuts_need_command() {
+    fn clipboard_shortcuts_need_command_alone() {
         let cmd = egui::Modifiers::COMMAND;
         for windows in [true, false] {
             assert_eq!(shortcut(Key::V, cmd, windows), Some(Shortcut::Paste));
             assert_eq!(shortcut(Key::C, cmd, windows), Some(Shortcut::Copy));
             assert_eq!(shortcut(Key::V, egui::Modifiers::NONE, windows), None);
             assert_eq!(shortcut(Key::A, cmd, windows), None);
+            // A window sends these as keys, so an app can bind them.
+            for more in [egui::Modifiers::SHIFT, egui::Modifiers::ALT] {
+                assert_eq!(shortcut(Key::V, cmd | more, windows), None);
+            }
         }
     }
 
