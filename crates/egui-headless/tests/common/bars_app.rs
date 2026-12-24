@@ -81,6 +81,7 @@ impl BarsApp {
         let room = self.ctx.content_rect();
         json!({
             "half": self.half,
+            "typed": self.fields,
             "saved": self.saved,
             "picked": self.picked,
             "backs": self.backs,
@@ -115,7 +116,10 @@ impl eframe::App for BarsApp {
         });
         if self.window {
             let over = egui::Window::new("Over").fixed_pos([20.0, 690.0]);
-            over.show(ui.ctx(), |ui| ui.label("A window over the bottom row"));
+            over.show(ui.ctx(), |ui| {
+                ui.set_min_size(vec2(200.0, 60.0));
+                ui.label("A window over the bottom row");
+            });
         }
     }
 }

@@ -5,7 +5,7 @@ mod common;
 use common::bars_app::{OWN_TOP_ENV, TOLD_ENV};
 use common::{App, Client, STDERR_FILE, at, by_ref};
 use egui_headless::BARS_ENV;
-use egui_headless::protocol::{SIZE_ENV, SURFACE_ENV};
+use egui_headless::protocol::{ErrorKind, SIZE_ENV, SURFACE_ENV};
 use serde_json::{Value, json};
 use std::process::Stdio;
 use std::time::Duration;
@@ -372,4 +372,126 @@ fn a_holds_picture_shows_the_screen_under_the_finger() {
     assert_eq!(facts(&mut c)["keyboard_up"], true, "it rose on the lift");
     let held = image::open(&path).expect("a PNG").to_rgba8();
     assert_ne!(held.get_pixel(900, 600 * 3).0, FLAT);
+}
+
+fn refused(c: &mut Client, request: Value) -> String {
+    c.refused(request, ErrorKind::BadRequest).text
+}
+
+#[test]
+fn a_touch_the_phone_keeps_is_refused_and_the_app_gets_none() {
+    let (_app, mut c) = phone(false);
+    let save = c.ref_of("button", "Save");
+    let said = refused(&mut c, json!({ "op": "tap", "target": by_ref(&save) }));
+    assert_eq!(
+        said,
+        format!(
+            "{save} button \"Save\" lies under the button bar (y732-780). The phone gives this touch to the bar, so none was sent. Scroll it clear; if it cannot scroll, the app draws under the bar."
+        )
+    );
+    let said = refused(&mut c, json!({ "op": "hold", "target": at(100.0, 26.0) }));
+    assert!(
+        said.starts_with("point 100,26 lies under the status bar (y0-27)."),
+        "{said}"
+    );
+
+    tap_field(&mut c, "Name");
+    let low = c.ref_of("textinput", "Low");
+    for request in [
+        json!({ "op": "tap", "target": by_ref(&low) }),
+        json!({ "op": "hold", "target": by_ref(&low) }),
+        json!({ "op": "pinch", "target": by_ref(&low), "scale": 2.0 }),
+        json!({ "op": "swipe", "from": by_ref(&low), "delta": [0.0, -200.0] }),
+    ] {
+        let said = refused(&mut c, request);
+        assert!(
+            said.contains("\"Low\" lies under the keyboard (y438-780). ")
+                && said.ends_with(" Press BrowserBack to close it, or scroll."),
+            "{said}"
+        );
+    }
+    let f = facts(&mut c);
+    assert_eq!((&f["saved"], &f["keyboard_up"]), (&json!(0), &json!(true)));
+}
+
+#[test]
+fn a_cover_takes_its_top_edge_and_the_app_the_point_above() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    refused(&mut c, json!({ "op": "tap", "target": at(300.0, 438.0) }));
+    assert_eq!(facts(&mut c)["keyboard_up"], true);
+    c.ok(json!({ "op": "tap", "target": at(300.0, 437.0) }));
+    assert_eq!(facts(&mut c)["keyboard_up"], false, "a tap on bare page");
+    refused(&mut c, json!({ "op": "tap", "target": at(300.0, 732.0) }));
+    c.ok(json!({ "op": "tap", "target": at(300.0, 731.0) }));
+}
+
+#[test]
+fn a_half_covered_button_takes_a_tap_on_its_free_half() {
+    let (_app, mut c) = phone(false);
+    tap(&mut c, "button", "Half");
+    assert_eq!(facts(&mut c)["half"], 1);
+}
+
+#[test]
+fn a_swipe_that_starts_on_the_page_goes_on_over_the_keyboard() {
+    let (_app, mut c) = phone(false);
+    c.command("list", json!({ "top": 200.0, "height": 230.0, "rows": 60 }));
+    tap_field(&mut c, "Name");
+    let first = c.ref_of("button", "Row 0");
+    // A run's first swipe scrolls nothing.
+    for _ in 0..2 {
+        c.ok(json!({ "op": "swipe", "from": at(180.0, 400.0), "to": at(180.0, 210.0), "rest": true }));
+    }
+    let up = scene(&mut c);
+    assert!(!up.contains(&first), "{up}");
+    c.ok(json!({ "op": "swipe", "from": at(180.0, 220.0), "to": at(180.0, 700.0), "rest": true }));
+    let back = scene(&mut c);
+    assert!(back.contains(&first), "{back}");
+}
+
+#[test]
+fn a_guessed_cover_lets_the_touch_through_with_a_note() {
+    let (_app, mut c) = start("tablet", &[]);
+    let save = c.ref_of("button", "Save");
+    let reply = c.ok(json!({ "op": "tap", "target": by_ref(&save) })).text;
+    let note = format!(
+        "note: {save} button \"Save\" lies under the button bar (y1157-1205), a guessed size; the device may keep this touch\n"
+    );
+    assert!(reply.starts_with(&note), "{reply}");
+    assert_eq!(facts(&mut c)["saved"], 1);
+}
+
+#[test]
+fn a_phone_on_its_side_keeps_the_touches_its_bars_and_keyboard_take() {
+    let (_app, mut c) = start("phone", &[(SIZE_ENV, "780x360")]);
+    let said = refused(&mut c, json!({ "op": "tap", "target": at(740.0, 100.0) }));
+    assert!(
+        said.starts_with("point 740,100 lies under the button bar (x732-780)."),
+        "{said}"
+    );
+    tap_field(&mut c, "Name");
+    let said = refused(&mut c, json!({ "op": "tap", "target": at(400.0, 162.0) }));
+    assert!(
+        said.starts_with("point 400,162 lies under the keyboard (y162-360)."),
+        "{said}"
+    );
+    // The keyboard leaves the strip beside the camera to the app.
+    c.ok(json!({ "op": "tap", "target": at(10.0, 250.0) }));
+}
+
+#[test]
+fn a_window_over_a_covered_button_is_named_before_the_bar() {
+    let (_app, mut c) = phone(false);
+    let save = c.ref_of("button", "Save");
+    c.command("window", json!({}));
+    let said = refused(&mut c, json!({ "op": "tap", "target": by_ref(&save) }));
+    assert!(said.contains(" is covered by window \"Over\""), "{said}");
+}
+
+#[test]
+fn a_run_with_no_bars_takes_every_touch() {
+    let (_app, mut c) = start("phone", &[(BARS_ENV, "none")]);
+    tap(&mut c, "button", "Save");
+    assert_eq!(facts(&mut c)["saved"], 1);
 }
