@@ -10,7 +10,7 @@ mod demo;
 use criterion::{Criterion, criterion_group, criterion_main};
 use egui::{Button, Color32, Label, Rect, RichText, ScrollArea, UiBuilder, Vec2, pos2, vec2};
 use egui_headless::protocol::Format;
-use egui_headless::scene::{self, Filter, FrameCapture};
+use egui_headless::scene::{self, Cover, CoverKind, Filter, FrameCapture};
 
 fn capture(size: Vec2, app: impl FnMut(&mut egui::Ui)) -> FrameCapture {
     FrameCapture::from_passes(&egui::Context::default(), size, 3, None, app)
@@ -75,6 +75,20 @@ fn demo_app(tasks: usize) -> FrameCapture {
     })
 }
 
+/// `frame` with a keyboard over its lower half.
+fn under_a_keyboard(frame: FrameCapture) -> FrameCapture {
+    let window = Rect::from_min_size(egui::Pos2::ZERO, frame.size);
+    let keyboard = Cover {
+        kind: CoverKind::Keyboard,
+        rect: window.with_min_y(window.center().y),
+        read: true,
+    };
+    FrameCapture {
+        covers: vec![keyboard],
+        ..frame
+    }
+}
+
 fn leaf_shapes(shapes: &[egui::epaint::ClippedShape]) -> usize {
     fn count(s: &egui::Shape) -> usize {
         match s {
@@ -104,6 +118,8 @@ fn bench(c: &mut Criterion) {
     let frames = [
         ("dense_table", table),
         ("long_list", list),
+        ("covered_table", under_a_keyboard(dense_table(false))),
+        ("covered_list", under_a_keyboard(long_list())),
         ("demo_20_tasks", demo_app(20)),
         ("demo_300_tasks", demo_app(300)),
     ];
