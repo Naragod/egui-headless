@@ -70,8 +70,8 @@ pub fn build(frame: &FrameCapture) -> Scene {
 struct NamedIds {
     /// How many widgets and child `Ui`s each parent `Ui` holds, by its id.
     children: HashMap<u64, u64>,
-    /// Each parent `Ui`'s numbered ids, by its id.
-    numbered: HashMap<u64, HashSet<u64>>,
+    /// The ids numbered so far in each parent `Ui`, and how many places that took, by its id.
+    numbered: HashMap<u64, (HashSet<u64>, u64)>,
 }
 
 impl NamedIds {
@@ -91,24 +91,17 @@ impl NamedIds {
         }
         let parent = w.parent_id;
         let children = self.children.get(&parent.value()).copied().unwrap_or(0);
-        let numbered = self
-            .numbered
-            .entry(parent.value())
-            .or_insert_with(|| numbered_ids(parent, children));
+        // egui numbers from just past the parent's own id, or for a root `Ui` from its "auto"
+        // child, one a widget or child `Ui`. There is room for widgets that take more than one.
+        let starts = [parent.value().wrapping_add(1), parent.with("auto").value()];
+        let room = 4 * children + 32;
+        let (numbered, tried) = self.numbered.entry(parent.value()).or_default();
+        while !numbered.contains(&id) && *tried < room {
+            numbered.extend(starts.map(|s| egui::Id::unique(s.wrapping_add(*tried)).value()));
+            *tried += 1;
+        }
         !numbered.contains(&id)
     }
-}
-
-/// The ids egui would number the `children` widgets in `parent` with: from just past the
-/// parent's own id, or for a root `Ui` from its `"auto"` child, one a widget or child `Ui`,
-/// with room for widgets that take more than one.
-fn numbered_ids(parent: egui::Id, children: u64) -> HashSet<u64> {
-    let count = 4 * children + 32;
-    let starts = [parent.value().wrapping_add(1), parent.with("auto").value()];
-    starts
-        .iter()
-        .flat_map(|start| (0..count).map(move |k| egui::Id::unique(start.wrapping_add(k)).value()))
-        .collect()
 }
 
 /// Each widget's place in egui's list for its layer. The boxes come layer by layer, each
