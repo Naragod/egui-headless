@@ -31,6 +31,8 @@ impl eframe::App for Edge {
                 });
         });
         egui::CentralPanel::default().show(ui, |ui| {
+            // Clear of a phone's status bar.
+            ui.add_space(28.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.locked)
                     .hint_text("Locked")
