@@ -61,6 +61,29 @@ impl Spot {
     }
 }
 
+/// A control given by the words its row quotes, for the acts that find one.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ByName {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+impl ByName {
+    /// The target of an act that takes a ref, a point, or a name.
+    fn or(self, spot: Spot) -> Result<Target, ArgError> {
+        let placed = spot.widget.is_some() || spot.x.is_some() || spot.y.is_some();
+        match (self.name, self.role) {
+            (Some(_), _) if placed => Err(ArgError("give ref, x and y, or name, not two".into())),
+            (Some(name), role) => Ok(Target::Named { name, role }),
+            (None, Some(_)) => Err(ArgError("role goes with name".into())),
+            (None, None) if !placed => Err(ArgError("give ref, name, or both x and y".into())),
+            (None, None) => spot.target(),
+        }
+    }
+}
+
 // A target given inline, for tools that take a list or two of them. A plain comment, so the
 // tool list carries no description for it: the schema says string or pair.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -418,6 +441,8 @@ pub struct ClickArgs {
     pub pick: Pick,
     #[serde(flatten)]
     pub spot: Spot,
+    #[serde(flatten)]
+    pub named: ByName,
     /// Default primary.
     #[serde(default)]
     pub button: ButtonArg,
@@ -432,7 +457,7 @@ impl ToRequest for ClickArgs {
     fn request(self) -> Result<Request, ArgError> {
         let (observe, max_ms) = self.then.parts()?;
         Ok(Request::Click {
-            target: self.spot.target()?,
+            target: self.named.or(self.spot)?,
             button: self.button.into(),
             modifiers: modifiers(&self.modifiers),
             observe,
@@ -448,6 +473,8 @@ pub struct TapArgs {
     #[serde(flatten)]
     pub spot: Spot,
     #[serde(flatten)]
+    pub named: ByName,
+    #[serde(flatten)]
     pub then: Then,
 }
 
@@ -455,7 +482,7 @@ impl ToRequest for TapArgs {
     fn request(self) -> Result<Request, ArgError> {
         let (observe, max_ms) = self.then.parts()?;
         Ok(Request::Tap {
-            target: self.spot.target()?,
+            target: self.named.or(self.spot)?,
             observe,
             max_ms,
         })
@@ -468,6 +495,8 @@ pub struct HoldArgs {
     pub pick: Pick,
     #[serde(flatten)]
     pub spot: Spot,
+    #[serde(flatten)]
+    pub named: ByName,
     /// Default 1000.
     #[serde(default)]
     pub ms: Option<u64>,
@@ -482,7 +511,7 @@ impl ToRequest for HoldArgs {
     fn request(self) -> Result<Request, ArgError> {
         let (observe, max_ms) = self.then.parts()?;
         Ok(Request::Hold {
-            target: self.spot.target()?,
+            target: self.named.or(self.spot)?,
             ms: self.ms.unwrap_or(DEFAULT_HOLD_MS),
             path: self.path.map(absolute),
             observe,
@@ -561,6 +590,8 @@ pub struct HoverArgs {
     #[serde(flatten)]
     pub spot: Spot,
     #[serde(flatten)]
+    pub named: ByName,
+    #[serde(flatten)]
     pub then: Then,
 }
 
@@ -568,7 +599,7 @@ impl ToRequest for HoverArgs {
     fn request(self) -> Result<Request, ArgError> {
         let (observe, max_ms) = self.then.parts()?;
         Ok(Request::Hover {
-            target: self.spot.target()?,
+            target: self.named.or(self.spot)?,
             observe,
             max_ms,
         })
@@ -608,6 +639,8 @@ pub struct TypeTextArgs {
     pub pick: Pick,
     #[serde(flatten)]
     pub spot: Spot,
+    #[serde(flatten)]
+    pub named: ByName,
     pub text: String,
     #[serde(flatten)]
     pub then: Then,
@@ -617,7 +650,7 @@ impl ToRequest for TypeTextArgs {
     fn request(self) -> Result<Request, ArgError> {
         let (observe, max_ms) = self.then.parts()?;
         Ok(Request::TypeText {
-            target: self.spot.target()?,
+            target: self.named.or(self.spot)?,
             text: self.text,
             observe,
             max_ms,
@@ -734,12 +767,28 @@ pub struct WaitForArgs {
     /// [x, y, width, height] in points.
     #[serde(default)]
     pub region: Option<[f32; 4]>,
+    // The tool's own description says what it does.
+    #[serde(default)]
+    pub gone: bool,
     #[serde(default)]
     pub max_ms: Option<u64>,
 }
 
 impl ToRequest for WaitForArgs {
     fn request(self) -> Result<Request, ArgError> {
+        if self.gone && self.region.is_some() {
+            return Err(ArgError(
+                "gone takes no region, as a row can scroll out of one; give a role".into(),
+            ));
+        }
+        if self.gone {
+            return Ok(Request::WaitGone {
+                text: self.text,
+                role: self.role,
+                observe: wire::Observe::Diff,
+                max_ms: max_ms(self.max_ms)?,
+            });
+        }
         Ok(Request::WaitFor {
             text: self.text,
             role: self.role,
@@ -1270,6 +1319,65 @@ mod tests {
                 max_ms: 1500
             })
         );
+    }
+
+    #[test]
+    fn a_wait_for_words_to_go_maps_and_takes_no_region() {
+        let args = json!({"text": "Milk", "role": "label", "gone": true});
+        assert_eq!(
+            parse::<WaitForArgs>(args),
+            Ok(Request::WaitGone {
+                text: "Milk".into(),
+                role: Some("label".into()),
+                observe: Observe::Diff,
+                max_ms: DEFAULT_MAX_MS
+            })
+        );
+        let boxed = json!({"text": "Milk", "gone": true, "region": [0, 0, 9, 9]});
+        let ArgError(why) = parse::<WaitForArgs>(boxed).expect_err("a region");
+        assert!(why.contains("gone takes no region"), "{why}");
+    }
+
+    #[test]
+    fn five_acts_take_a_name_in_place_of_a_ref_or_a_point() {
+        let target = |request: Result<Request, ArgError>| match request.expect("a request") {
+            Request::Click { target, .. }
+            | Request::Tap { target, .. }
+            | Request::Hold { target, .. }
+            | Request::Hover { target, .. }
+            | Request::TypeText { target, .. } => target,
+            other => panic!("no target in {other:?}"),
+        };
+        let args = json!({"name": "Save", "role": "button", "text": "x"});
+        let mut args_less = args.clone();
+        args_less.as_object_mut().expect("object").remove("text");
+        let save = Target::Named {
+            name: "Save".into(),
+            role: Some("button".into()),
+        };
+        assert_eq!(target(parse::<ClickArgs>(args_less.clone())), save);
+        assert_eq!(target(parse::<TapArgs>(args_less.clone())), save);
+        assert_eq!(target(parse::<HoldArgs>(args_less.clone())), save);
+        assert_eq!(target(parse::<HoverArgs>(args_less)), save);
+        assert_eq!(target(parse::<TypeTextArgs>(args)), save);
+    }
+
+    #[test]
+    fn an_act_takes_one_way_to_say_where() {
+        for (args, why) in [
+            (json!({"name": "Save", "ref": "w1"}), "not two"),
+            (json!({"name": "Save", "x": 1}), "not two"),
+            (json!({"role": "button"}), "role goes with name"),
+            (
+                json!({"ref": "w1", "role": "button"}),
+                "role goes with name",
+            ),
+            (json!({}), "give ref, name, or both x and y"),
+            (json!({"x": 1}), "give ref, or both x and y"),
+        ] {
+            let ArgError(said) = parse::<ClickArgs>(args.clone()).expect_err("refused");
+            assert!(said.contains(why), "{args}: {said}");
+        }
     }
 
     #[test]

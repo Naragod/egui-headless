@@ -18,18 +18,18 @@ use crate::args::*;
 use crate::batch::{BatchArgs, batch_read, batch_requests};
 use crate::outcome::{
     After, Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail,
-    text_result, with_lines_ahead,
+    text_result, wait_line, with_lines_ahead,
 };
 use crate::schema::{check_names, slim_schema};
 
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
-once to learn refs like w3f9ak2, then act by ref. For a phone or tablet give app_start its surface, then \
+once, then act by name, like \"Save\", or by ref, like w3f9ak2. For a phone or tablet give app_start its surface, then \
 ui_tap, not ui_click. Each act returns a diff since your last read: + new, - gone, \
-~ changed, ! new flag. Put a run of steps in one ui_batch (a Tab walk, fill and submit, open, check, close) for one diff.
-Shared arguments: app (default the last started); ref from a read, or x and y in points; region: [x, y, \
+~ changed, ! new flag. Put a run of steps in one ui_batch (fill, submit, check) for one diff.
+Shared arguments: app (default the last started); name, as a row quotes it, plus role if two share it; ref from a read, or x and y in points; region: [x, y, \
 width, height] in points; root: a ref, read it and what it holds; observe: diff (default), none, or scene; max_ms, the wait (default 1500, at most 60000).
-A diff longer than the whole scene comes back as a summary; read ui_scene for its rows. Save turns: read with ui_find, or ui_scene with root or region, before a whole ui_scene. A ui_screenshot costs about 1,300 \
-tokens at 1280x780: take one for color, icons, chart shapes, or a final proof, never for words the scene gives. \
+A diff longer than the scene comes back as a summary. Read with ui_find, or ui_scene with root or region, before a whole ui_scene. A ui_screenshot costs about 1,300 \
+tokens at 1280x780: take one for color, icons, or chart shapes, never for words. \
 app_stop when done.";
 
 #[derive(Clone)]
@@ -47,6 +47,9 @@ fn text_or_fail(result: Result<String, Fail>) -> CallToolResult {
 fn step_said(index: usize, request: &Request, reply: &str) -> Option<String> {
     match request {
         Request::PressKey { .. } => Some(key_stop(index, reply)),
+        Request::WaitFor { text, .. } | Request::WaitGone { text, .. } => {
+            wait_line(index, text, reply)
+        }
         _ => act_lines(index, reply),
     }
 }
@@ -130,10 +133,12 @@ impl Server {
             }
             last = Some(reply);
         }
-        if let Some(Request::WaitFor { text, .. }) = requests.last()
+        if let Some(Request::WaitFor { text, .. } | Request::WaitGone { text, .. }) =
+            requests.last()
             && let Some(changes) = read_after(&app, read.as_ref()).await
         {
-            said.push(format!("step {total} found \"{text}\""));
+            let proof = last.and_then(|reply| wait_line(total - 1, text, &reply.text));
+            said.push(proof.unwrap_or_else(|| format!("step {total} found \"{text}\"")));
             last = Some(changes);
         }
         last.map(|reply| reply_result(with_lines_ahead(reply, &said)))
@@ -220,13 +225,13 @@ impl Server {
     }
 
     #[tool(
-        description = "Click a ref or a point; refused when disabled, out of view, or covered. Example: {\"ref\": \"w3f9ak2\"}"
+        description = "Click a name, ref, or point; refused when disabled, out of view, or covered. Example: {\"name\": \"Save\", \"role\": \"button\"}"
     )]
     async fn ui_click(&self, Parameters(a): Parameters<ClickArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
     }
 
-    #[tool(description = "Tap with a finger. Example: {\"ref\": \"w3f9ak2\"}")]
+    #[tool(description = "Tap with a finger. Example: {\"name\": \"Save\"}")]
     async fn ui_tap(&self, Parameters(a): Parameters<TapArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
     }
@@ -251,7 +256,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Hover a ref or a point; ends with the tooltip, or tooltip: none. Example: {\"ref\": \"w3f9ak2\"}"
+        description = "Hover a name, ref, or point; ends with the tooltip, or tooltip: none. Example: {\"ref\": \"w3f9ak2\"}"
     )]
     async fn ui_hover(&self, Parameters(a): Parameters<HoverArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
@@ -265,7 +270,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Focus a field, then type after its words. Example: {\"ref\": \"w3f9ak2\", \"text\": \"Buy milk\"}"
+        description = "Focus a field, then type after its words. Example: {\"name\": \"New task\", \"text\": \"Buy milk\"}"
     )]
     async fn ui_type_text(&self, Parameters(a): Parameters<TypeTextArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
@@ -298,7 +303,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Wait until words show, or max_ms passes. Example: {\"text\": \"Saved\", \"max_ms\": 5000}"
+        description = "Wait until words show, or with gone until none are left. Example: {\"text\": \"Saved\", \"max_ms\": 5000}"
     )]
     async fn ui_wait_for(&self, Parameters(a): Parameters<WaitForArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await

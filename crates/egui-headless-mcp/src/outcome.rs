@@ -35,8 +35,12 @@ pub fn kind_name(kind: &ErrorKind) -> String {
         .unwrap_or_else(|| format!("{kind:?}"))
 }
 
-/// A failed reply keeps the app's own kind and words, unchanged: they say whether the
-/// request ran, and an added hint could invite a second send.
+/// How an app's refusal starts when its crate does not know the request or its target.
+const UNKNOWN: &str = "not a request: unknown variant";
+
+/// A failed reply keeps the app's own kind and words: they say whether the request ran, and
+/// an added hint could invite a second send. An app too old for the request says how to get
+/// one that knows it.
 pub fn reply_fail(reply: &Reply) -> Fail {
     let kind = reply
         .error
@@ -48,7 +52,28 @@ pub fn reply_fail(reply: &Reply) -> Fail {
         .text
         .strip_prefix(&format!("{kind}: "))
         .unwrap_or(&reply.text);
-    Fail::new(&kind, text)
+    match text.starts_with(UNKNOWN) {
+        true => Fail::new(
+            &kind,
+            format!(
+                "{text}. The app is on an older egui-headless than this server; update that crate in the app"
+            ),
+        ),
+        false => Fail::new(&kind, text),
+    }
+}
+
+/// What a wait in a batch came to, as `step 2 found label "0 open" y57 @24-70`, with any note
+/// on a line ahead; `None` from an app on an older crate, whose status says no more.
+pub fn wait_line(index: usize, text: &str, reply: &str) -> Option<String> {
+    let status = reply.lines().last()?;
+    let step = format!("step {}", index + 1);
+    let line = match status.split_once(" · found ") {
+        Some((_, proof)) => format!("{step} found \"{text}\": {proof}"),
+        None if status.ends_with(" · gone") => format!("{step} gone: \"{text}\""),
+        None => return None,
+    };
+    Some(act_lines(index, reply).map_or(line.clone(), |said| format!("{said}\n{line}")))
 }
 
 pub fn fail_result(fail: Fail) -> CallToolResult {
@@ -234,6 +259,44 @@ mod tests {
             key_stop(0, back),
             "step 1: closed the keyboard; the app got no key\nstep 1 focus none"
         );
+    }
+
+    #[test]
+    fn a_wait_step_names_its_proof_after_its_notes() {
+        let line = |reply: &str| wait_line(2, "0 open", reply);
+        let found = "ok · scene 4 · settled · found label \"0 open\" y57 @8-48";
+        assert_eq!(
+            line(found).as_deref(),
+            Some("step 3 found \"0 open\": label \"0 open\" y57 @8-48")
+        );
+        let gone = "note: the list runs on\nok · scene 4 · moving · gone";
+        assert_eq!(
+            line(gone).as_deref(),
+            Some("step 3: note: the list runs on\nstep 3 gone: \"0 open\"")
+        );
+        assert_eq!(line("ok · scene 4 · settled"), None, "an older crate");
+    }
+
+    #[test]
+    fn an_app_too_old_for_a_request_says_to_update_it() {
+        // The words an app gives come from this same parse.
+        let unknown = |line: &str| {
+            let why = serde_json::from_str::<egui_headless::protocol::Request>(line);
+            format!("not a request: {}", why.expect_err("unknown"))
+        };
+        for line in [
+            r#"{"op": "later_request"}"#,
+            r#"{"op": "click", "target": {"later": 1}}"#,
+        ] {
+            let fail = reply_fail(&Reply::err(1, ErrorKind::BadRequest, unknown(line)));
+            assert!(
+                fail.text.ends_with("update that crate in the app"),
+                "{fail:?}"
+            );
+        }
+        let missing = unknown(r#"{"op": "click"}"#);
+        let fail = reply_fail(&Reply::err(1, ErrorKind::BadRequest, missing.clone()));
+        assert_eq!(fail.text, missing);
     }
 
     #[test]

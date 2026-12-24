@@ -49,10 +49,12 @@ pub fn batch_requests(batch: BatchArgs) -> Result<Vec<Request>, ArgError> {
         .collect()
 }
 
-/// The request with no read of its own, for the two acts whose tools take no `observe`.
+/// The request with no read of its own, for the acts whose tools take no `observe`.
 fn quiet(mut request: Request, last: bool) -> Request {
     match &mut request {
-        Request::WaitFor { observe, .. } => *observe = wire::Observe::None,
+        Request::WaitFor { observe, .. } | Request::WaitGone { observe, .. } => {
+            *observe = wire::Observe::None
+        }
         Request::Resize { observe, .. } if !last => *observe = wire::Observe::None,
         _ => {}
     }
