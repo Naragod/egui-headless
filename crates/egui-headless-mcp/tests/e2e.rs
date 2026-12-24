@@ -11,7 +11,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use egui_headless::protocol::{
-    Envelope, ErrorKind, PROTOCOL_VERSION, READY_ENV, Ready, Reply, Request, SIZE_ENV, Target,
+    Envelope, ErrorKind, PROTOCOL_VERSION, READY_ENV, Ready, Reply, Request, SIZE_ENV, SURFACE_ENV,
+    Target,
 };
 use serde_json::{Value, json};
 
@@ -113,10 +114,15 @@ fn answer(env: Envelope) -> Reply {
             let cwd = std::env::current_dir()
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
-            Reply::ok(
-                id,
-                format!("app fake, size {size:?}, cwd {cwd}\ncommands:\n  seed  Load sample tasks"),
-            )
+            let text =
+                format!("app fake, size {size:?}, cwd {cwd}\ncommands:\n  seed  Load sample tasks");
+            // An app on an older crate names no surface.
+            match std::env::var(SURFACE_ENV) {
+                Ok(surface) if std::env::var("FAKE_OLD").is_err() => {
+                    with(&text, json!({ "surface": surface }))
+                }
+                _ => Reply::ok(id, text),
+            }
         }
         Request::Click {
             target: Target::Ref(r),
@@ -129,6 +135,10 @@ fn answer(env: Envelope) -> Reply {
             id,
             ErrorKind::UiBlocked,
             "the app's own code has held its UI thread for 2.0 s. This request was dropped before it ran.",
+        ),
+        Request::Hold { .. } => Reply::ok(
+            id,
+            "while held 1000 ms at 5,5:\nscene 3 since 2 · settled\n+ wmenu label \"Menu row\"\nafter the lift:\nok · scene 4 · settled",
         ),
         Request::Screenshot { path: None, .. } => with("", json!({ "png_base64": TINY_PNG })),
         Request::Command { name, .. } if name == "seed" => with(
@@ -324,7 +334,7 @@ fn read_pids(file: &std::path::Path) -> (i32, i32) {
     )
 }
 
-const TOOLS: [&str; 23] = [
+const TOOLS: [&str; 27] = [
     "app_start",
     "app_attach",
     "app_stop",
@@ -337,6 +347,10 @@ const TOOLS: [&str; 23] = [
     "ui_find",
     "ui_screenshot",
     "ui_click",
+    "ui_tap",
+    "ui_hold",
+    "ui_swipe",
+    "ui_pinch",
     "ui_hover",
     "ui_hover_many",
     "ui_type_text",
@@ -359,7 +373,7 @@ fn lists_every_tool_with_a_schema_and_an_example() {
     let tools = list["tools"].as_array().expect("tools");
     // Agents read this list and the instructions every session.
     let size = list.to_string().len();
-    assert!(size < 8_000, "tools/list is {size} bytes");
+    assert!(size < 9_500, "tools/list is {size} bytes");
     let instructions = mcp.init["instructions"].as_str().expect("instructions");
     assert!(instructions.len() < 1_000, "{instructions}");
     for waste in [
@@ -662,6 +676,62 @@ fn attaches_to_a_running_app_and_lets_it_go() {
     );
     drop(app.stdin.take());
     let _ = app.wait();
+}
+
+#[test]
+fn a_surface_reaches_the_app_and_the_ready_line_says_how_to_act() {
+    let mut mcp = Mcp::start();
+    let mut args = fake(json!({}));
+    args["surface"] = json!("phone");
+    let ready = text(&mcp.call("app_start", args));
+    let head = ready.lines().next().expect("a line");
+    assert!(
+        head.ends_with(" · phone: act with ui_tap, ui_hold, ui_swipe, ui_pinch"),
+        "{ready}"
+    );
+    let plain = text(&mcp.call("app_start", fake(json!({}))));
+    assert!(!plain.contains("ui_tap"), "{plain}");
+}
+
+#[test]
+fn an_app_that_takes_no_surface_is_refused_and_stopped() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+    let mut args = fake(json!({"FAKE_OLD": "1", "FAKE_PIDS": pids_file.display().to_string()}));
+    args["surface"] = json!("phone");
+    let body = assert_fails(
+        &mcp.call("app_start", args),
+        "refused: fake did not take surface phone",
+    );
+    assert!(body.contains("Update that crate"), "{body}");
+    assert_gone(read_pids(&pids_file), "a refused surface");
+}
+
+#[test]
+fn finger_tools_send_their_acts_and_a_batch_keeps_what_a_hold_showed() {
+    let mut mcp = Mcp::start();
+    mcp.call("app_start", fake(json!({})));
+    for (tool, args, op) in [
+        ("ui_tap", json!({"ref": "w1"}), "tap"),
+        ("ui_swipe", json!({"from": "w1", "dy": -300}), "swipe"),
+        ("ui_pinch", json!({"ref": "w1", "scale": 2}), "pinch"),
+    ] {
+        let sent = text(&mcp.call(tool, args));
+        assert!(sent.contains(&format!(r#""op":"{op}""#)), "{sent}");
+    }
+    let steps = |last: &str| json!({"steps": [{"tool": "ui_hold", "ref": "w1"}, {"tool": "ui_click", "ref": last}]});
+    let shown = "step 1: while held 1000 ms at 5,5:\nscene 3 since 2 · settled\n+ wmenu label \"Menu row\"\n";
+    let reply = text(&mcp.call("ui_batch", steps("w2")));
+    assert!(
+        reply.starts_with(shown) && !reply.contains("after the lift"),
+        "{reply}"
+    );
+    let failed = assert_fails(
+        &mcp.call("ui_batch", steps("wgone")),
+        "ref_gone: step 2 of 2: wgone is gone",
+    );
+    assert!(failed.contains(shown.trim_end()), "{failed}");
 }
 
 /// The pid in a "ready: name (pid N)" reply.
@@ -985,6 +1055,46 @@ fn drives_the_demo_app() {
 /// The design reads against the real demo: tooltips, a hover card, a hover wall, a hover fade, full words,
 /// edges, a row that is one button, region pictures, and the header's pixels:
 /// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
+/// A phone run end to end: its screen, a tap, a held tooltip in a batch, a swipe down the list,
+/// and a mouse turned away.
+#[test]
+#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+fn a_finger_drives_the_demo_app_on_a_phone() {
+    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut mcp = Mcp::start();
+    let ok = |result: Value| {
+        assert!(!is_error(&result), "{result}");
+        text(&result)
+    };
+    ok(mcp.call("app_start", json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "surface": "phone", "wait_s": 600})));
+    ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 40}})));
+    let scene = ok(mcp.call("ui_scene", json!({})));
+    assert!(scene.contains(" · phone · 360x780 pt"), "{scene}");
+    let urgent = ref_of(&scene, r#"checkbox "Urgent""#);
+    let help = ref_of(&scene, r#"button "Help""#);
+
+    let refused = assert_fails(
+        &mcp.call("ui_click", json!({"ref": urgent})),
+        "bad_request:",
+    );
+    assert!(refused.contains("Use ui_tap."), "{refused}");
+    let held = ok(mcp.call(
+        "ui_batch",
+        json!({"steps": [{"tool": "ui_tap", "ref": urgent}, {"tool": "ui_hold", "ref": help}, {"tool": "ui_press_key", "key": "Tab"}]}),
+    ));
+    assert!(held.starts_with("step 2: while held 1000 ms at "), "{held}");
+    assert!(held.contains("Opens a short guide"), "{held}");
+    let swiped = ok(mcp.call(
+        "ui_swipe",
+        json!({"from": [120, 280], "dy": -150, "rest": true}),
+    ));
+    assert!(swiped.contains(r#"label "Water plants 2""#), "{swiped}");
+    ok(mcp.call("app_stop", json!({})));
+}
+
 #[test]
 #[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
 fn design_reads_on_the_demo_app() {
