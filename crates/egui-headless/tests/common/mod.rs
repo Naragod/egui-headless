@@ -88,10 +88,14 @@ impl App {
     }
 
     pub fn start_with(app: &str, envs: &[(&str, &str)]) -> Self {
+        Self::start_from(app, |c| c.envs(envs.iter().copied()))
+    }
+
+    /// Starts `app` from its command as `set` leaves it.
+    pub fn start_from(app: &str, set: impl FnOnce(&mut Command) -> &mut Command) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
-        let mut child = command(app, dir.path(), envs)
-            .spawn()
-            .expect("spawn the app");
+        let mut command = command(app, dir.path(), &[]);
+        let mut child = set(&mut command).spawn().expect("spawn the app");
         let stdin = child.stdin.take();
         let path = dir.path().join(READY_FILE);
         let end = Instant::now() + Duration::from_secs(120);
