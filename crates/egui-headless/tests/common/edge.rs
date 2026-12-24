@@ -1,5 +1,5 @@
 //! A side rail whose list clips a text field at its bottom edge, the way a filter field sits
-//! half under a panel's edge, and a field that takes no clicks.
+//! half under a panel's edge, a field that takes no clicks, and two buttons that read alike.
 
 use eframe::egui;
 use serde_json::json;
@@ -8,6 +8,7 @@ use serde_json::json;
 pub struct Edge {
     filter: String,
     locked: String,
+    twins_clicked: u32,
     /// How far down the list the field sits, in points.
     drop: f32,
 }
@@ -32,6 +33,10 @@ impl eframe::App for Edge {
                     .hint_text("Locked")
                     .interactive(false),
             );
+            for _ in 0..2 {
+                self.twins_clicked += u32::from(ui.button("Twin").clicked());
+            }
+            ui.label(format!("twins clicked: {}", self.twins_clicked));
         });
     }
 }
