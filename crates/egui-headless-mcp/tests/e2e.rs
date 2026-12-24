@@ -428,7 +428,7 @@ fn lists_every_tool_with_a_schema_and_an_example() {
     let tools = list["tools"].as_array().expect("tools");
     // Agents read this list and the instructions every session.
     let size = list.to_string().len();
-    assert!(size < 9_500, "tools/list is {size} bytes");
+    assert!(size < 9_900, "tools/list is {size} bytes");
     let instructions = mcp.init["instructions"].as_str().expect("instructions");
     assert!(instructions.len() < 1_000, "{instructions}");
     // Some clients keep the first 512 characters alone, so they must be enough to work by.
@@ -603,6 +603,12 @@ fn drives_the_fake_app_through_the_tools() {
         ("ui_drag", json!({"from": "w1", "to": [5, 6]}), "drag"),
         ("ui_resize", json!({"width": 800, "height": 600}), "resize"),
         ("ui_wait_for", json!({"text": "Saved"}), "wait_for"),
+        (
+            "ui_wait_for",
+            json!({"text": "Saved", "gone": true}),
+            "wait_gone",
+        ),
+        ("ui_click", json!({"name": "Save"}), "click"),
         (
             "ui_drop_files",
             json!({"paths": ["/tmp/a.csv"]}),
@@ -1336,6 +1342,28 @@ fn drives_the_demo_app() {
         json!({"steps": [field_step("Eggs"), enter, shown, resize, shown]}),
     ));
     assert!(batch.contains(r#"label "5 open""#), "{batch}");
+
+    // A batch acts by name on what an earlier step opened, and each step says what it used.
+    let named = ok(mcp.call(
+        "ui_batch",
+        json!({"steps": [
+            {"tool": "ui_click", "name": "List", "role": "combobox"},
+            {"tool": "ui_click", "name": "Errands"},
+            {"tool": "ui_type_text", "name": "New task", "text": "Stamps"},
+            {"tool": "ui_click", "name": "Add"},
+            {"tool": "ui_wait_for", "text": "Stamps", "role": "textinput", "gone": true},
+            {"tool": "ui_wait_for", "text": "6 open"}
+        ]}),
+    ));
+    for want in [
+        "step 1: name \"List\" is w",
+        "step 2: name \"Errands\" is w",
+        "step 5 gone: \"Stamps\"",
+        "step 6 found \"6 open\": ",
+        "label \"Stamps\"",
+    ] {
+        assert!(named.contains(want), "no {want} in {named}");
+    }
 
     ok(mcp.call("ui_hover", json!({"ref": help})));
     ok(mcp.call("ui_scroll", json!({"x": 100, "y": 100, "dy": -120})));
