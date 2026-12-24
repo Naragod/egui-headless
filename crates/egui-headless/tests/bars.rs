@@ -303,3 +303,73 @@ fn guessed_and_missing_bars_say_so() {
     let (_app, mut c) = start("windows", &[]);
     assert!(!scene(&mut c).contains("bars"));
 }
+
+/// A picture of the screen, or of `region`.
+fn picture(app: &App, c: &mut Client, region: Option<[f32; 4]>) -> image::RgbaImage {
+    let path = app.dir().join("shot.png");
+    c.ok(json!({ "op": "screenshot", "path": path, "region": region }));
+    image::open(&path).expect("a PNG").to_rgba8()
+}
+
+const FLAT: [u8; 4] = [96, 96, 96, 255];
+
+/// The rows of pixels, down the picture's bare right side, that a gray lies over.
+fn edges(image: &image::RgbaImage) -> Vec<u32> {
+    let x = image.width() - 4;
+    let at = |y: u32| image.get_pixel(x, y).0;
+    (1..image.height())
+        .filter(|y| at(*y) != at(y - 1))
+        .collect()
+}
+
+#[test]
+fn a_picture_shows_the_whole_window_with_its_bars() {
+    let (app, mut c) = phone(true);
+    let first = picture(&app, &mut c, None);
+    assert_eq!(first.dimensions(), (1080, 2340));
+    assert_eq!(edges(&first), [27 * 3, 732 * 3]);
+    assert!(
+        first == picture(&app, &mut c, None),
+        "the same screen twice"
+    );
+
+    // Ten points either side of the button bar's top.
+    let part = picture(&app, &mut c, Some([300.0, 722.0, 60.0, 20.0]));
+    assert_eq!((part.dimensions(), edges(&part)), ((180, 60), vec![30]));
+
+    tap_field(&mut c, "Name");
+    let up = picture(&app, &mut c, None);
+    assert_eq!(edges(&up)[..2], [27 * 3, 438 * 3]);
+    assert_eq!(up.get_pixel(900, 600 * 3).0, FLAT);
+}
+
+#[test]
+fn a_zoomed_apps_bars_keep_their_pixels() {
+    let (app, mut c) = phone(false);
+    c.command("zoom", json!({ "factor": 1.25 }));
+    let shown = picture(&app, &mut c, None);
+    assert_eq!(shown.dimensions(), (1080, 2340));
+    assert_eq!(edges(&shown), [27 * 3, 732 * 3]);
+    let head = scene(&mut c);
+    assert!(head.contains(" · bars 22/38, app not told · "), "{head}");
+    tap_field(&mut c, "Name");
+    let head = scene(&mut c);
+    assert!(head.contains(" · keyboard from y350 · "), "{head}");
+}
+
+#[test]
+fn a_run_with_no_bars_pictures_the_page_alone() {
+    let (app, mut c) = start("phone", &[(BARS_ENV, "none")]);
+    assert!(edges(&picture(&app, &mut c, None)).is_empty());
+}
+
+#[test]
+fn a_holds_picture_shows_the_screen_under_the_finger() {
+    let (app, mut c) = phone(false);
+    let field = c.ref_of("textinput", "Name");
+    let path = app.dir().join("held.png");
+    c.ok(json!({ "op": "hold", "target": by_ref(&field), "ms": 200, "path": path }));
+    assert_eq!(facts(&mut c)["keyboard_up"], true, "it rose on the lift");
+    let held = image::open(&path).expect("a PNG").to_rgba8();
+    assert_ne!(held.get_pixel(900, 600 * 3).0, FLAT);
+}
