@@ -81,9 +81,11 @@ pub fn section(name: &str, chunk: &Chunk, since: Option<u64>) -> String {
         Some(_) => chunk.text.trim_end().to_owned(),
         None => tail(&chunk.text, SECTION_LINES),
     };
-    let skipped = match chunk.skipped {
-        0 => String::new(),
-        n => format!("skipped {n} bytes, "),
+    let (shown, lines) = (body.lines().count(), chunk.text.lines().count());
+    let skipped = match (chunk.skipped, since) {
+        (0, None) if shown < lines => format!("last {shown} lines of {lines}, "),
+        (0, _) => String::new(),
+        (n, _) => format!("skipped {n} bytes, "),
     };
     match body.is_empty() {
         true => format!("{name} ({skipped}next {}): (nothing new)", chunk.end),
@@ -132,6 +134,22 @@ mod tests {
             section("stdout", &chunk("a\n", 0, None), None),
             "stdout (next 2):\na"
         );
+    }
+
+    #[test]
+    fn a_section_cut_to_its_last_lines_says_so() {
+        let log: String = (0..60).map(|i| format!("line {i}\n")).collect();
+        let cut = section("app records", &chunk(&log, 0, None), None);
+        assert!(
+            cut.starts_with("app records (last 40 lines of 60, next "),
+            "{cut}"
+        );
+        assert!(
+            cut.contains("\nline 20\n") && !cut.contains("line 19\n"),
+            "{cut}"
+        );
+        let whole = section("app records", &chunk(&log, 0, Some(0)), Some(0));
+        assert!(whole.starts_with("app records (next ") && whole.contains("line 0\n"));
     }
 
     #[test]
