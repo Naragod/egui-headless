@@ -269,8 +269,11 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let at = self.locate_click(id, &target)?;
-                let lift = self.tap(at);
-                Ok(self.act(id, vec![lift], observe, max_ms))
+                let (lift, slow) = self.tap(at);
+                let reply = self.act(id, vec![lift], observe, max_ms);
+                Ok(slow
+                    .iter()
+                    .fold(reply, |reply, note| with_note(reply, note)))
             }
             Request::Hold {
                 target,
@@ -307,20 +310,25 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let at = self.locate(id, &target)?;
                 let field = self.field_named(&target);
-                let press = match self.pointing() {
+                let (press, slow) = match self.pointing() {
                     Pointer::Mouse => {
                         let primary = egui::PointerButton::Primary;
-                        FrameInput::events(input::click(at, primary, egui::Modifiers::NONE))
+                        let click = input::click(at, primary, egui::Modifiers::NONE);
+                        (FrameInput::events(click), None)
                     }
                     Pointer::Finger => self.tap(at),
                 };
                 let typed = input::text_at_end(text, self.mac());
                 let reply = self.act(id, vec![press, typed], observe, max_ms);
+                let noted = |reply| {
+                    slow.iter()
+                        .fold(reply, |reply, note| with_note(reply, note))
+                };
                 match field.filter(|(_, w)| !self.has_focus(w)) {
-                    None => Ok(reply),
+                    None => Ok(noted(reply)),
                     Some((r, w)) => {
                         self.take_back();
-                        Err(no_focus(id, &r, &w, at))
+                        Err(noted(no_focus(id, &r, &w, at)))
                     }
                 }
             }
@@ -725,11 +733,18 @@ impl<A: eframe::App> Runner<A> {
         self.play();
     }
 
-    /// Puts a finger down for a tap and returns the frame that lifts it.
-    fn tap(&mut self, at: Pos2) -> FrameInput {
+    /// Puts a finger down for a tap and returns the frame that lifts it, with a note when the
+    /// app's own frame held the finger too long to click. A landing frame that outlasts the tap
+    /// is the whole tap: one more frame could make it a long press.
+    fn tap(&mut self, at: Pos2) -> (FrameInput, Option<String>) {
         self.land(at);
-        self.rest(TAP);
-        FrameInput::events(finger::up(finger::FIRST, at))
+        let landed = self.last_step;
+        if landed.elapsed() < TAP {
+            self.rest(TAP);
+        }
+        let long = self.ctx.options(|o| o.input_options.max_click_duration);
+        let lift = FrameInput::events(finger::up(finger::FIRST, at));
+        (lift, held_too_long(landed.elapsed(), long))
     }
 
     /// Frames until two in a row show the same widgets with no repaint due soon, no tooltip
@@ -1771,6 +1786,17 @@ fn with_stops(reply: Reply, parts: &str) -> Reply {
 
 /// How near to the app's long press a finger may lift and be read as neither.
 const LONG_PRESS_GAP: f64 = 0.05;
+
+/// A note for a tap that slow frames held down past the app's longest click.
+fn held_too_long(held: Duration, long: f64) -> Option<String> {
+    (held.as_secs_f64() >= long).then(|| {
+        format!(
+            "note: the finger was down {} ms, as the app's frames run slow, and a click here ends by {:.0} ms; egui reads no click",
+            held.as_millis(),
+            long * 1000.0
+        )
+    })
+}
 
 /// A note for a finger that lifted after `held` when egui takes a press of `long` seconds for
 /// a long one: around that moment egui may give neither a click nor a long press.
