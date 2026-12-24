@@ -110,6 +110,11 @@ fn the_keyboard_stays_up_from_field_to_field() {
         let f = facts(&mut c);
         assert_eq!((&f["rises"], &f["keyboard_up"]), (&json!(1), &json!(true)));
     }
+    // From a field its page pushed out of view, too.
+    let (_app, mut c) = phone(true);
+    tap_field(&mut c, "Low");
+    tap_field(&mut c, "Name");
+    assert_eq!(facts(&mut c)["rises"], 1);
 }
 
 #[test]
@@ -143,6 +148,10 @@ fn back_closes_the_keyboard_before_it_reaches_the_app() {
 
     tap_field(&mut c, "Name");
     assert_eq!(facts(&mut c)["keyboard_up"], true, "a new tap raises it");
+
+    c.ok(json!({ "op": "press_key", "key": "BrowserBack", "modifiers": { "shift": true } }));
+    let f = facts(&mut c);
+    assert_eq!((&f["backs"], &f["keyboard_up"]), (&json!(2), &json!(true)));
 }
 
 #[test]
@@ -459,10 +468,48 @@ fn a_guessed_cover_lets_the_touch_through_with_a_note() {
     let save = c.ref_of("button", "Save");
     let reply = c.ok(json!({ "op": "tap", "target": by_ref(&save) })).text;
     let note = format!(
-        "note: {save} button \"Save\" lies under the button bar (y1157-1205), a guessed size; the device may keep this touch\n"
+        "note: {save} button \"Save\" lies under the button bar (y1157-1205), a guessed size; the device may keep a touch there\n"
     );
     assert!(reply.starts_with(&note), "{reply}");
     assert_eq!(facts(&mut c)["saved"], 1);
+
+    // A refusal keeps the note, after a wait for a ref the run never showed, too.
+    let lost = json!({ "op": "swipe", "from": by_ref(&save), "to": by_ref("wzzzzzz") });
+    let said = refused(&mut c, lost);
+    assert!(said.contains("ref wzzzzzz"), "{said}");
+    assert!(said.contains(note.trim_end()), "{said}");
+
+    tap_field(&mut c, "Name");
+    let reply = c.ok(json!({ "op": "tap", "target": at(300.0, 1100.0) }));
+    let text = reply.text;
+    assert!(
+        text.contains("note: point 300,1100 lies under the keyboard (y"),
+        "{text}"
+    );
+    tap_field(&mut c, "Name");
+    c.ok(json!({ "op": "pinch", "target": at(300.0, 1000.0), "scale": 2.0 }));
+}
+
+#[test]
+fn a_tall_phones_keyboard_is_told_by_its_height() {
+    let (_app, mut c) = start("phone", &[(SIZE_ENV, "360x880")]);
+    tap_field(&mut c, "Name");
+    let reply = c.ok(json!({ "op": "tap", "target": at(300.0, 700.0) }));
+    let text = reply.text;
+    assert!(
+        text.contains(" lies under the keyboard (y493-880)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_turn_with_the_keyboard_up_says_where_it_went() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    let reply = c
+        .ok(json!({ "op": "resize", "width": 780.0, "height": 360.0 }))
+        .text;
+    assert!(reply.contains("\nkeyboard now from y162"), "{reply}");
 }
 
 #[test]
@@ -487,7 +534,7 @@ fn a_phone_on_its_side_keeps_the_touches_its_bars_and_keyboard_take() {
 fn a_window_over_a_covered_button_is_named_before_the_bar() {
     let (_app, mut c) = phone(false);
     let save = c.ref_of("button", "Save");
-    c.command("window", json!({}));
+    c.command("window", json!({ "top": 690.0 }));
     let said = refused(&mut c, json!({ "op": "tap", "target": by_ref(&save) }));
     assert!(said.contains(" is covered by window \"Over\""), "{said}");
 }
@@ -529,6 +576,69 @@ fn typing_in_a_field_under_a_bar_is_refused_with_the_keyboard_still_up() {
     let said = refused(&mut c, typing);
     assert!(said.contains(" lies under the button bar "), "{said}");
     assert_eq!(facts(&mut c)["keyboard_up"], true);
+}
+
+#[test]
+fn typing_that_closed_the_keyboard_says_so_when_refused() {
+    let (_app, mut c) = phone(false);
+    c.command("lock", json!({}));
+    tap_field(&mut c, "Name");
+    let low = c.ref_of("textinput", "Low");
+    let typing = json!({ "op": "type_text", "target": by_ref(&low), "text": "hi" });
+    let said = refused(&mut c, typing);
+    assert!(said.contains(" took no focus "), "{said}");
+    assert!(said.contains("closed the keyboard, which lay"), "{said}");
+}
+
+#[test]
+fn typing_leaves_the_keyboard_up_when_something_else_hides_the_field() {
+    let (_app, mut c) = phone(false);
+    c.command("window", json!({ "top": 590.0 }));
+    let list = |height: f32| json!({ "top": 180.0, "height": height, "rows": 60 });
+    c.command("list", list(500.0));
+    let row = c.ref_of("button", "Row 15");
+    c.command("list", list(200.0));
+    tap_field(&mut c, "Name");
+    let low = c.ref_of("textinput", "Low");
+    for (r, why) in [
+        (low, "is covered by window"),
+        (row, "out of view; scroll or"),
+    ] {
+        let said = refused(
+            &mut c,
+            json!({ "op": "type_text", "target": by_ref(&r), "text": "hi" }),
+        );
+        assert!(said.contains(why), "{said}");
+        assert!(!said.contains("closed the keyboard"), "{said}");
+    }
+    assert_eq!(facts(&mut c)["keyboard_up"], true);
+}
+
+#[test]
+fn a_tap_on_a_field_the_keyboard_pushed_out_names_the_way_back() {
+    let (_app, mut c) = phone(true);
+    let low = c.ref_of("textinput", "Low");
+    tap_field(&mut c, "Name");
+    let said = refused(&mut c, json!({ "op": "tap", "target": by_ref(&low) }));
+    assert!(
+        said.ends_with("is out of view; press BrowserBack to close the keyboard, or scroll"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_pinch_beside_the_camera_keeps_off_the_keyboard() {
+    let (_app, mut c) = start("phone", &[(SIZE_ENV, "780x360")]);
+    tap_field(&mut c, "Name");
+    let said = refused(
+        &mut c,
+        json!({ "op": "pinch", "target": at(20.0, 250.0), "scale": 0.5 }),
+    );
+    assert!(said.starts_with("a finger of this pinch, at "), "{said}");
+    assert!(
+        said.contains(" lies under the keyboard (y162-360)"),
+        "{said}"
+    );
 }
 
 #[test]

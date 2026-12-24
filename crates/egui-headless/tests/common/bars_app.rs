@@ -31,7 +31,10 @@ struct BarsApp {
     was_up: bool,
     own_top: Option<f32>,
     list: Option<List>,
-    window: bool,
+    /// How far down a window lies over the page, once open.
+    window: Option<f32>,
+    /// The low field takes no input.
+    locked: bool,
 }
 
 /// Each field, and how far down it sits.
@@ -52,14 +55,17 @@ impl BarsApp {
             was_up: false,
             own_top: std::env::var(OWN_TOP_ENV).ok().and_then(|v| v.parse().ok()),
             list: None,
-            window: false,
+            window: None,
+            locked: false,
         }
     }
 
     fn page(&mut self, ui: &mut egui::Ui, area: Rect) {
         let row = |y: f32, w: f32, h: f32| Rect::from_min_size(pos2(40.0, y), vec2(w, h));
         for ((name, y), text) in FIELDS.iter().zip(&mut self.fields) {
-            let field = egui::TextEdit::singleline(text).hint_text(*name);
+            let field = egui::TextEdit::singleline(text)
+                .hint_text(*name)
+                .interactive(*name != "Low" || !self.locked);
             ui.put(row(*y, 150.0, 20.0), field);
         }
         let half = Rect::from_min_size(pos2(250.0, 712.0), vec2(60.0, 40.0));
@@ -121,11 +127,11 @@ impl eframe::App for BarsApp {
             ui.set_clip_rect(area);
             self.page(ui, area);
         });
-        if self.window {
-            let over = egui::Window::new("Over").fixed_pos([20.0, 690.0]);
+        if let Some(top) = self.window {
+            let over = egui::Window::new("Over").fixed_pos([20.0, top]);
             over.show(ui.ctx(), |ui| {
                 ui.set_min_size(vec2(200.0, 60.0));
-                ui.label("A window over the bottom row");
+                ui.label("A window over the page");
             });
         }
     }
@@ -151,9 +157,17 @@ pub fn main() -> eframe::Result {
         )
         .command(
             "window",
-            "Open a window over the bottom row",
+            "Open a window over the page: top in points",
+            |a: &mut BarsApp, args| {
+                a.window = args["top"].as_f64().map(|top| top as f32);
+                Ok(json!({}))
+            },
+        )
+        .command(
+            "lock",
+            "Make the low field take no input",
             |a: &mut BarsApp, _| {
-                a.window = true;
+                a.locked = true;
                 Ok(json!({}))
             },
         )
