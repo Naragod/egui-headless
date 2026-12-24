@@ -285,7 +285,8 @@ impl<A: eframe::App> Runner<A> {
 
     fn note_printed(&mut self, refs: Vec<String>) {
         if self.printed.len() > KNOWN_REFS {
-            self.printed.clear();
+            let now = &self.latest;
+            self.printed.retain(|r| now.widget(r).is_some());
         }
         self.printed.extend(refs);
     }
@@ -1840,7 +1841,7 @@ fn same_widget(w: &Widget, was: &Widget) -> bool {
 fn unknown_ref(id: u64, r: &str) -> Reply {
     bad_request(
         id,
-        format!("no scene so far has shown ref {r}; read the scene and use a ref from it"),
+        format!("no recent scene has shown ref {r}; read the scene and use a ref from it"),
     )
 }
 
