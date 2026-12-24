@@ -24,6 +24,8 @@ struct BarsApp {
     saved: usize,
     picked: usize,
     backs: usize,
+    /// How far down the last press landed.
+    pressed: f32,
     /// Frames that saw the keyboard come up.
     rises: usize,
     was_up: bool,
@@ -45,6 +47,7 @@ impl BarsApp {
             saved: 0,
             picked: 0,
             backs: 0,
+            pressed: 0.0,
             rises: 0,
             was_up: false,
             own_top: std::env::var(OWN_TOP_ENV).ok().and_then(|v| v.parse().ok()),
@@ -85,6 +88,7 @@ impl BarsApp {
             "saved": self.saved,
             "picked": self.picked,
             "backs": self.backs,
+            "pressed": self.pressed,
             "rises": self.rises,
             "keyboard_up": egui_headless::keyboard_up(&self.ctx),
             "room": [room.min.x, room.min.y, room.max.x, room.max.y],
@@ -109,6 +113,9 @@ impl eframe::App for BarsApp {
         self.rises += usize::from(up && !self.was_up);
         self.was_up = up;
         self.backs += ui.input(|i| i.num_presses(egui::Key::BrowserBack));
+        if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+            self.pressed = at.y;
+        }
         let area = ui.ctx().content_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.set_clip_rect(area);

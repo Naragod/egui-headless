@@ -430,7 +430,10 @@ fn a_cover_takes_its_top_edge_and_the_app_the_point_above() {
 fn a_half_covered_button_takes_a_tap_on_its_free_half() {
     let (_app, mut c) = phone(false);
     tap(&mut c, "button", "Half");
-    assert_eq!(facts(&mut c)["half"], 1);
+    let f = facts(&mut c);
+    assert_eq!(f["half"], 1);
+    let landed = f["pressed"].as_f64().expect("a place");
+    assert!(landed < 732.0, "its middle is the bar's: {landed}");
 }
 
 #[test]
@@ -494,4 +497,63 @@ fn a_run_with_no_bars_takes_every_touch() {
     let (_app, mut c) = start("phone", &[(BARS_ENV, "none")]);
     tap(&mut c, "button", "Save");
     assert_eq!(facts(&mut c)["saved"], 1);
+}
+
+#[test]
+fn typing_in_a_field_under_the_keyboard_closes_it_first() {
+    for told in [false, true] {
+        let (_app, mut c) = phone(told);
+        let low = c.ref_of("textinput", "Low");
+        match told {
+            // Its page makes room, so the field is out of view.
+            true => tap(&mut c, "textinput", "Low"),
+            false => tap_field(&mut c, "Name"),
+        };
+        assert_eq!(facts(&mut c)["keyboard_up"], true);
+        let typing = json!({ "op": "type_text", "target": by_ref(&low), "text": "hi" });
+        let reply = c.ok(typing).text;
+        assert!(
+            reply.starts_with("closed the keyboard, which lay over the field\n"),
+            "{reply}"
+        );
+        assert_eq!(facts(&mut c)["typed"], json!(["", "", "hi"]), "{reply}");
+    }
+}
+
+#[test]
+fn typing_in_a_field_under_a_bar_is_refused_with_the_keyboard_still_up() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    let save = c.ref_of("button", "Save");
+    let typing = json!({ "op": "type_text", "target": by_ref(&save), "text": "hi" });
+    let said = refused(&mut c, typing);
+    assert!(said.contains(" lies under the button bar "), "{said}");
+    assert_eq!(facts(&mut c)["keyboard_up"], true);
+}
+
+#[test]
+fn typing_in_a_free_field_leaves_the_keyboard_be() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    let city = c.ref_of("textinput", "City");
+    let typing = json!({ "op": "type_text", "target": by_ref(&city), "text": "hi" });
+    let reply = c.ok(typing).text;
+    assert!(!reply.contains("closed the keyboard"), "{reply}");
+    let f = facts(&mut c);
+    assert_eq!((&f["rises"], &f["typed"][1]), (&json!(1), &json!("hi")));
+}
+
+#[test]
+fn a_pinch_keeps_both_fingers_off_the_covers() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    // 38 points above the keyboard: the window has room for this pinch, the page has not.
+    let near = json!({ "op": "pinch", "target": at(180.0, 400.0), "scale": 10.0 });
+    let said = refused(&mut c, near.clone());
+    assert!(
+        said.contains("a pinch by 10 does not fit at 180,400"),
+        "{said}"
+    );
+    back(&mut c);
+    c.ok(near);
 }
