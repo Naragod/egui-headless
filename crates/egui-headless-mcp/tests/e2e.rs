@@ -833,7 +833,10 @@ fn a_batch_that_ends_in_a_wait_still_shows_what_its_steps_changed() {
     let wait = json!({"tool": "ui_wait_for", "text": "Saved"});
     let steps = json!({"steps": [click("w1"), wait]});
     let reply = text(&mcp.call("ui_batch", steps));
-    assert_eq!(reply, r#"{"op":"changes","max_ms":1500}"#);
+    assert_eq!(
+        reply,
+        "step 2 found \"Saved\"\n{\"op\":\"changes\",\"max_ms\":1500}"
+    );
     let quiet = json!({"steps": [click("w1"), wait], "observe": "none"});
     let reply = text(&mcp.call("ui_batch", quiet));
     assert!(reply.contains(r#""op":"wait_for""#), "{reply}");
