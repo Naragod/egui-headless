@@ -61,7 +61,7 @@ impl<A: eframe::App> Runner<A> {
     /// none, a press is refused, as the phone would keep it; where their size is a guess it
     /// goes to the first with a note. A swipe that ends on a cover stays with the app, so
     /// nothing but a press is held to this.
-    fn clear(
+    pub(super) fn clear(
         &mut self,
         id: u64,
         aim: Aim,
@@ -81,7 +81,7 @@ impl<A: eframe::App> Runner<A> {
             return Err(kept(id, &what(), cover));
         }
         let note = format!(
-            "note: {} lies under the {} ({}), a guessed size; the device may keep this touch",
+            "note: {} lies under the {} ({}), a guessed size; the device may keep a touch there",
             what(),
             cover.kind.name(),
             span(cover)
@@ -109,7 +109,11 @@ impl<A: eframe::App> Runner<A> {
         let w = self.resolve(id, r)?;
         let shown = w.shown.intersect(self.window());
         if w.hidden || !shown.is_positive() {
-            return Err(out_of_view(id, r, &w));
+            let way_out = match scene::waits_on_keyboard(&self.latest, &w) {
+                true => "press BrowserBack to close the keyboard, or scroll",
+                false => "scroll or resize first",
+            };
+            return Err(out_of_view(id, r, &w, way_out));
         }
         let what = || format!("{r} {}", called(&w));
         let Some(layer) = w.layer else {
@@ -232,11 +236,8 @@ fn unsure_ref(id: u64, r: &str, w: &Widget) -> Reply {
     )
 }
 
-fn out_of_view(id: u64, r: &str, w: &Widget) -> Reply {
-    bad_request(
-        id,
-        format!("{r} {} is out of view; scroll or resize first", called(w)),
-    )
+fn out_of_view(id: u64, r: &str, w: &Widget, way_out: &str) -> Reply {
+    bad_request(id, format!("{r} {} is out of view; {way_out}", called(w)))
 }
 
 fn disabled(id: u64, r: &str, w: &Widget) -> Reply {
@@ -422,7 +423,7 @@ mod tests {
         };
         let at = Pos2::ZERO;
         for refused in [
-            out_of_view(1, "w1", &w),
+            out_of_view(1, "w1", &w, "scroll"),
             disabled(1, "w1", &w),
             no_focus(1, "w1", &w, at, Pointer::Mouse),
             caught(1, "w1", &w, Some(&w)),

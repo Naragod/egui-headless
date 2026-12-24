@@ -1,11 +1,11 @@
 //! Acts that take more than one frame of input: taps, holds, drags, swipes, pinches, and typing.
 
 use super::Runner;
-use super::aim::no_focus;
+use super::aim::{Aim, no_focus};
 use super::picture::save_png;
 use super::reply::{bad_request, with_data_of, with_note, with_notes, with_tail};
 use crate::input::{self, FrameInput};
-use crate::protocol::{ErrorKind, Observe, Reply, Target};
+use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Observe, Reply, Target};
 use crate::surface::Pointer;
 use crate::{finger, scene};
 use egui::Pos2;
@@ -103,8 +103,7 @@ impl<A: eframe::App> Runner<A> {
             return Ok(());
         }
         self.keyboard = self.keyboard.closed();
-        self.step();
-        self.settle(max_ms);
+        self.settle(max_ms.min(DEFAULT_MAX_MS));
         let note = "closed the keyboard, which lay over the field";
         self.turn.notes.push(note.to_owned());
         Ok(())
@@ -132,7 +131,15 @@ impl<A: eframe::App> Runner<A> {
             .unwrap_or(self.window());
         let reach = finger::pinch_reach(center, on.intersect(room), room, scale)
             .map_err(|e| bad_request(id, e))?;
-        self.land(finger::pinch_at(center, reach.0)[0]);
+        let fingers = finger::pinch_at(center, reach.0);
+        // The strip beside the camera has the keyboard for a neighbour, not a room of its own.
+        if scene::over(&self.latest.covers, center).is_none() {
+            for at in fingers {
+                let what = || format!("a finger of this pinch, at {:.0},{:.0},", at.x, at.y);
+                self.clear(id, Aim::Press, &[at], what)?;
+            }
+        }
+        self.land(fingers[0]);
         Ok(self.act(id, finger::pinch(center, reach), observe, max_ms))
     }
 
