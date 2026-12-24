@@ -2893,6 +2893,44 @@ fn a_ref_stays_with_its_widget_when_a_twin_comes_into_view() {
 }
 
 #[test]
+fn twins_and_wordless_controls_get_refs_by_order() {
+    let by_order = |s: &Scene, name: &str| -> Vec<bool> {
+        let named = s.widgets.iter().filter(|w| w.clickable && w.name == name);
+        named.map(|w| w.by_order).collect()
+    };
+    let twins = build_with(&same_word_buttons(0, 2), &mut RefBook::default());
+    assert_eq!(by_order(&twins, "More money"), [true, true]);
+    let mut book = RefBook::default();
+    build_with(&same_word_buttons(0, 2), &mut book);
+    let left = build_with(&same_word_buttons(0, 1), &mut book);
+    assert_eq!(
+        by_order(&left, "More money"),
+        [true],
+        "it keeps a twin's ref"
+    );
+    let alone = scene(|ui| {
+        let _ = ui.button("Save");
+        let _ = ui.allocate_response(vec2(20.0, 60.0), Sense::click());
+        for task in ["Rent", "Milk"] {
+            ui.horizontal(|ui| {
+                ui.label(task);
+                let _ = ui.button("Delete");
+            });
+        }
+    });
+    assert_eq!(by_order(&alone, "Save"), [false]);
+    assert_eq!(by_order(&alone, ""), [true], "no words: {}", rows(&alone));
+    assert_eq!(by_order(&alone, "Delete"), [false, false], "a row each");
+}
+
+#[test]
+fn the_refs_in_a_reply_are_read_from_its_text() {
+    let text = "~ w3f9ak2 button \"With\" y1 @2-3  (was)\nto w8d727d, or walrusses w12";
+    let found: Vec<&str> = refs_in(text).collect();
+    assert_eq!(found, ["w3f9ak2", "w8d727d"]);
+}
+
+#[test]
 fn a_ref_never_moves_to_another_widget_with_the_same_words() {
     let mut book = RefBook::default();
     let first = more_money(&build_with(&same_word_buttons(0, 1), &mut book));

@@ -15,10 +15,11 @@ mod write;
 
 pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
-pub use refs::RefBook;
+pub use refs::{RefBook, refs_in};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub use write::{
-    diff, find, find_with, focus_line, holds_words, hover_card, key_diff, rows_differ, write,
+    at_a_glance, diff, find, find_with, focus_line, holds_words, hover_card, key_diff, rows_differ,
+    write,
 };
 
 use crate::protocol::Severity;
@@ -68,6 +69,9 @@ pub struct Widget {
     /// Its egui id is one the app chose, like a picker's `id_salt`, rather than one egui
     /// numbered by place: its ref follows the id, so it keeps it as its words change.
     pub named_id: bool,
+    /// Only its place among widgets alike, or among all, tells its ref: in another run the
+    /// same ref may name another widget.
+    pub by_order: bool,
     /// The box of the outermost `Ui` around it no taller than a row, like the `horizontal` a
     /// task's box and words sit in; `None` when the `Ui` it sits in is taller.
     pub row_box: Option<Rect>,

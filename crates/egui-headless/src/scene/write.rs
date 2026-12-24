@@ -885,6 +885,11 @@ pub(super) fn place(r: Rect) -> String {
     format!("y{:.0} @{:.0}-{:.0}", r.min.y, r.min.x, r.max.x)
 }
 
+/// A widget's role, words, and place, to tell a ref's widget without a read.
+pub fn at_a_glance(w: &Widget) -> String {
+    format!("{} \"{}\" {}", w.role, words(shown_words(w)), place(w.rect))
+}
+
 fn diff_line(w: &Widget) -> String {
     let state = match (w.hidden, w.state.is_empty()) {
         (false, _) => w.state.clone(),
