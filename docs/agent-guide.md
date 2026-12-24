@@ -417,6 +417,22 @@ flags:
 ! note UNDER_BARS keyboard covers 1 control: whc8sxv button "Save note". Press BrowserBack to close it, or scroll
 ```
 
+A tap there goes to the keyboard on a phone, so on a `phone` run it is refused, and the app gets nothing:
+
+```
+ui_tap {"ref": "whc8sxv"}
+```
+
+```
+bad_request: whc8sxv button "Save note" lies under the keyboard (y438-780). The phone gives this touch to the keyboard, so none was sent. Press BrowserBack to close it, or scroll.
+```
+
+- The same goes for `ui_hold`, `ui_pinch`, and the start of a `ui_swipe`, under the keyboard, the status bar, or the button bar. A person has the same trouble, so read a refusal as a fault in the page, not in the test.
+- A widget with a free part takes the tap there.
+- A swipe that starts on the page and ends over a bar or the keyboard stays with the app.
+- `ui_type_text` closes the keyboard by itself when it lies over the field, and says so: `closed the keyboard, which lay over the field`.
+- Where a size is a guess, as on a `tablet` run, the touch goes to the app with a note: `lies under the button bar (y1157-1205), a guessed size; the device may keep this touch`.
+
 `ui_press_key {"key": "BrowserBack"}` is the phone's Back button. While the keyboard is up it closes the keyboard, and the app gets no key:
 
 ```
@@ -438,7 +454,7 @@ The run then fills the insets on every frame, and the header says `app told`. La
 
 What to know before you trust it:
 
-- The sizes come from a Galaxy S22: 27 points on top, 48 below, and a keyboard of 342. On its side, the keyboard takes 198. A size nobody read says `guessed`, like `bars guessed 24/48` on a tablet. Another phone or keyboard app has its own.
+- The sizes, and which touches the phone keeps, were read on a Galaxy S22 with Android 16: 27 points on top, 48 below, and a keyboard of 342. On its side, the keyboard takes 198. A size nobody read says `guessed`, like `bars guessed 24/48` on a tablet. Another phone or keyboard app has its own.
 - The bottom bar is the one with three buttons. Phones set to swipe for Back have a thinner one.
 - On its side, the phone's header reads `bars top 30, right 48`. The app is also told of 27 points on the left, where the camera sits.
 - An app's own `raw_input_hook` runs last, so insets it sets win.
@@ -480,7 +496,7 @@ Every failed call starts with a kind, then words. The words say what happened an
 | Kind | Means | What to do |
 |---|---|---|
 | `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...`. In a batch, no step ran | Fix the argument |
-| `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
+| `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window or a phone's bars or keyboard, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
 | `ref_gone` | The ref named something that changed or left. The words list refs with the same words | Read the scene again, or use a listed ref |
 | `ui_blocked` | The app's own code held its UI thread for 2 s, like a file dialog or a long task | `running`: it will finish; do not send it again. `dropped`: it never ran; send it again after a read answers |
 | `timeout` | `ui_wait_for` saw no such words in `max_ms` | Check the words, give a longer `max_ms`, or read the scene |

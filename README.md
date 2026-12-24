@@ -110,7 +110,7 @@ Name the surface when the app starts: `app_start {"command": "cargo", "args": ["
 
 A click on a phone is refused, and the reply names the finger tool to use. So a test can never pass with a mouse the phone does not have. With no surface, the run is the machine it runs on.
 
-A phone run also has the phone's status bar, its button bar, and a keyboard that comes up when a text field takes focus. The text and the pictures show what they cover, so a Save button lost under the keyboard gets a flag. The sizes come from a Galaxy S22. Tablet sizes are guesses, and the text says so. The [guide](docs/agent-guide.md#bars-and-the-keyboard) shows how an app makes room for them.
+A phone run also has the phone's status bar, its button bar, and a keyboard that comes up when a text field takes focus. The text and the pictures show what they cover, so a Save button lost under the keyboard gets a flag. A tap on it is refused, since the phone would give that tap to the keyboard. This was checked on a Galaxy S22. Tablet sizes are guesses, so there the tap goes through with a note. The [guide](docs/agent-guide.md#bars-and-the-keyboard) shows how an app makes room for them.
 
 This is your app built for your machine, not for the phone. Code marked for one system alone, like `#[cfg(target_os = "android")]`, is left out. Check that part on a real device.
 
