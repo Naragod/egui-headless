@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui_headless::protocol::Request;
+use egui_headless::protocol::{ErrorKind, Reply, Request};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{
@@ -16,8 +16,8 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router
 use crate::apps::Apps;
 use crate::args::*;
 use crate::outcome::{
-    Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail, text_result,
-    with_lines_ahead,
+    After, Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail,
+    text_result, with_lines_ahead,
 };
 
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
@@ -41,15 +41,12 @@ fn text_or_fail(result: Result<String, Fail>) -> CallToolResult {
     result.map(text_result).unwrap_or_else(fail_result)
 }
 
-/// What a step before a batch's last adds to the reply: where a key moved focus, and what a
-/// finger or a drag showed on its way.
+/// What a step before a batch's last adds to the reply: where a key moved focus, what a
+/// finger or a drag showed on its way, and any note.
 fn step_said(index: usize, request: &Request, reply: &str) -> Option<String> {
     match request {
         Request::PressKey { .. } => Some(key_stop(index, reply)),
-        Request::Hold { .. } | Request::Swipe { .. } | Request::Drag { .. } => {
-            act_lines(index, reply)
-        }
-        _ => None,
+        _ => act_lines(index, reply),
     }
 }
 
@@ -83,8 +80,14 @@ impl Server {
     }
 
     /// Sends requests in order and stops at the first failure, naming its step. What the steps
-    /// before it said goes ahead of the last step's reply, or after a failure's words.
-    async fn send_batch(&self, app: Option<String>, requests: Vec<Request>) -> CallToolResult {
+    /// before it said goes ahead of the last step's reply, or after a failure's words. `read`
+    /// shows what the steps changed when the last one that ran did not.
+    async fn send_batch(
+        &self,
+        app: Option<String>,
+        requests: Vec<Request>,
+        read: Option<Request>,
+    ) -> CallToolResult {
         let total = requests.len();
         let mut last = None;
         let mut said = Vec::new();
@@ -93,17 +96,37 @@ impl Server {
             let reply = match sent {
                 Ok(reply) if reply.ok => reply,
                 Ok(reply) => {
-                    return fail_result(step_fail(i, total, &reply_fail(&reply), &said));
+                    let after = match i > 0 && reply.error != Some(ErrorKind::UiBlocked) {
+                        true => self.read_after(app.as_deref(), read.as_ref()).await,
+                        false => None,
+                    };
+                    let after = after.map_or(After::Unread, |read| After::Read(read.text));
+                    return fail_result(step_fail(i, total, &reply_fail(&reply), &said, &after));
                 }
-                Err(fail) => return fail_result(step_fail(i, total, &fail, &said)),
+                Err(fail) => {
+                    return fail_result(step_fail(i, total, &fail, &said, &After::Gone));
+                }
             };
             if i + 1 < total {
                 said.extend(step_said(i, request, &reply.text));
             }
             last = Some(reply);
         }
+        if let Some(Request::WaitFor { .. }) = requests.last() {
+            last = self
+                .read_after(app.as_deref(), read.as_ref())
+                .await
+                .or(last);
+        }
         last.map(|reply| reply_result(with_lines_ahead(reply, &said)))
             .unwrap_or_else(|| text_result("no steps"))
+    }
+
+    /// The reply to a batch's own read; `None` when it asked for none, or the app gave none, as
+    /// one on an older crate.
+    async fn read_after(&self, app: Option<&str>, read: Option<&Request>) -> Option<Reply> {
+        let reply = self.apps.call(app, read?).await.ok()?;
+        reply.ok.then_some(reply)
     }
 }
 
@@ -288,8 +311,9 @@ impl Server {
     )]
     async fn ui_batch(&self, Parameters(a): Parameters<BatchArgs>) -> CallToolResult {
         let app = a.pick.app.clone();
+        let read = batch_read(&a);
         match batch_requests(a) {
-            Ok(requests) => self.send_batch(app, requests).await,
+            Ok(requests) => self.send_batch(app, requests, read).await,
             Err(e) => fail_result(e.into()),
         }
     }
