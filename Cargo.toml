@@ -4,7 +4,7 @@ members = ["crates/egui-headless", "crates/egui-headless-mcp"]
 exclude = ["experiments"]
 
 [workspace.package]
-version = "0.38.4"
+version = "0.38.5"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/naragod/egui-headless"
