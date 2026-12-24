@@ -492,6 +492,7 @@ Tips:
 - `ui_drag {"from": "w3f9ak2", "to": [400, 120], "frames_at": [0.25, 0.5]}` stops at those parts of the way, 8 at most, with the button down. The reply holds a diff for each stop, then one for the end.
 - `ui_resize` keeps to the smallest and largest window the app allows. The reply's first line says when the window took another size than the one you asked for.
 - `ui_set_clipboard {"text": "..."}` sets what the next paste reads. Your own clipboard is never touched.
+- On a `windows` run, Shift+Delete cuts, Ctrl+Insert copies, and Shift+Insert pastes, as in a Windows window: `ui_press_key {"key": "Insert", "modifiers": ["shift"]}`.
 - `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
 - Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.
 - `app_start` waits up to `wait_s` seconds (default 45, at most 600). A first `cargo run` can take longer; then it returns `building`.
