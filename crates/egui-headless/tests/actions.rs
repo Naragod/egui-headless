@@ -4,7 +4,7 @@ mod common;
 
 use base64::Engine as _;
 use common::{App, Client, Row, at, by_ref, find, has, table};
-use egui_headless::protocol::ErrorKind;
+use egui_headless::protocol::{ErrorKind, SURFACE_ENV};
 use serde_json::json;
 use std::time::Duration;
 
@@ -127,6 +127,56 @@ fn paste_reads_the_stand_in_clipboard_and_copy_fills_it() {
     c.ok(json!({ "op": "press_key", "key": "C", "modifiers": { "command": true } }));
     let log = c.ok(json!({ "op": "log" }));
     assert!(log.text.contains("copy Call Sam"), "{}", log.text);
+}
+
+/// The demo on `surface` with "Call Sam" typed and selected.
+fn selected_on(surface: &str) -> (App, Client) {
+    let app = App::start_with("demo", &[(SURFACE_ENV, surface)]);
+    let mut c = app.client();
+    let field = c.ref_of("textinput", "New task");
+    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Call Sam" }));
+    press(&mut c, "A", "command");
+    (app, c)
+}
+
+fn press(c: &mut Client, key: &str, modifier: &str) {
+    c.ok(json!({ "op": "press_key", "key": key, "modifiers": { modifier: true } }));
+}
+
+fn field_holds(c: &mut Client, words: &str) -> bool {
+    let rows = c.table();
+    let field = find(&rows, "textinput", "New task");
+    format!("{field:?}").contains(words)
+}
+
+#[test]
+fn the_older_clipboard_keys_work_on_a_windows_run() {
+    let (_app, mut c) = selected_on("windows");
+    press(&mut c, "Delete", "shift");
+    assert!(!field_holds(&mut c, "Call Sam"));
+    press(&mut c, "Insert", "shift");
+    assert!(field_holds(&mut c, "Call Sam"));
+    let log = c.ok(json!({ "op": "log" })).text;
+    assert!(log.contains("copy Call Sam"), "{log}");
+    c.ok(json!({ "op": "set_clipboard", "text": "from elsewhere" }));
+    press(&mut c, "A", "command");
+    press(&mut c, "Insert", "ctrl");
+    assert!(field_holds(&mut c, "Call Sam"), "a copy leaves the words");
+    press(&mut c, "Insert", "shift");
+    assert!(field_holds(&mut c, "Call Sam"), "the copy is what pastes");
+}
+
+#[test]
+fn the_older_clipboard_keys_stay_keys_off_windows() {
+    for surface in ["mac", "phone"] {
+        let (_app, mut c) = selected_on(surface);
+        c.ok(json!({ "op": "set_clipboard", "text": "from elsewhere" }));
+        press(&mut c, "Insert", "shift");
+        assert!(field_holds(&mut c, "Call Sam"), "{surface}");
+        press(&mut c, "Delete", "shift");
+        let log = c.ok(json!({ "op": "log" })).text;
+        assert!(!log.contains("copy Call Sam"), "{surface}: {log}");
+    }
 }
 
 #[test]
