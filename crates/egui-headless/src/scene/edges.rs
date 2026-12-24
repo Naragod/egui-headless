@@ -104,9 +104,17 @@ pub fn edges(s: &Scene, filter: &Filter) -> String {
             frame: false,
         })
         .collect();
+    // A control's own outline is no second box.
+    let outlines = |f: &Rect| {
+        let within = |a: Rect, b: Rect| a.expand(SAME_LINE).contains_rect(b);
+        items
+            .iter()
+            .any(|i| within(*f, i.rect) && within(i.rect, *f))
+    };
     let frames = s
         .frames
         .iter()
+        .filter(|f| !outlines(f))
         .filter(|f| root.is_none_or(|r| r.rect.expand(1.0).contains_rect(**f)))
         .filter(|f| filter.region.is_none_or(|g| g.contains(f.center())));
     let framed: Vec<Item> = frames
