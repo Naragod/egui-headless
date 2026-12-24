@@ -96,6 +96,25 @@ fn the_apps_own_theme_and_style_survive() {
     assert_eq!(style["os"], host);
 }
 
+/// Which card or program drew the pictures decides what a green run proves, so the test
+/// prints it, and a run that asks for one by name gets that one.
+#[test]
+fn pictures_come_from_a_named_renderer() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    c.table();
+    let renderer = c.command_result("renderer", json!({}));
+    println!("renderer: {renderer}");
+    assert!(renderer["name"].is_string(), "{renderer}");
+    if let Ok(asked) = std::env::var("WGPU_BACKEND") {
+        assert_eq!(renderer["backend"], asked, "{renderer}");
+    }
+    // GitHub's Linux and Windows machines have no graphics card.
+    if std::env::var_os("CI").is_some() && !cfg!(target_os = "macos") {
+        assert_eq!(renderer["type"], "Cpu", "{renderer}");
+    }
+}
+
 /// CPU seconds the process has used so far; a reading that fails, fails the test.
 fn cpu_seconds(pid: u32) -> f64 {
     let out = std::process::Command::new("ps")
