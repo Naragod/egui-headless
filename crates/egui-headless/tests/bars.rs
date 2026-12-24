@@ -1,0 +1,219 @@
+//! A phone's bars and keyboard over an app that fills the screen.
+
+mod common;
+
+use common::bars_app::{OWN_TOP_ENV, TOLD_ENV};
+use common::{App, Client, STDERR_FILE, at, by_ref};
+use egui_headless::BARS_ENV;
+use egui_headless::protocol::{SIZE_ENV, SURFACE_ENV};
+use serde_json::{Value, json};
+use std::process::Stdio;
+use std::time::Duration;
+
+/// Not a test: the entry point the other tests start as an app process.
+#[test]
+fn child() {
+    common::run_child();
+}
+
+fn start(surface: &str, envs: &[(&str, &str)]) -> (App, Client) {
+    let envs: Vec<_> = envs
+        .iter()
+        .copied()
+        .chain([(SURFACE_ENV, surface)])
+        .collect();
+    let app = App::start_with("bars", &envs);
+    let c = app.client();
+    (app, c)
+}
+
+/// A phone whose app is told of its bars, or not.
+fn phone(told: bool) -> (App, Client) {
+    match told {
+        true => start("phone", &[(TOLD_ENV, "1")]),
+        false => start("phone", &[]),
+    }
+}
+
+fn facts(c: &mut Client) -> Value {
+    c.command_result("facts", json!({}))
+}
+
+fn tap(c: &mut Client, role: &str, words: &str) -> String {
+    let r = c.ref_of(role, words);
+    c.ok(json!({ "op": "tap", "target": by_ref(&r) })).text
+}
+
+fn tap_field(c: &mut Client, words: &str) -> String {
+    tap(c, "textinput", words)
+}
+
+/// A tap on bare page.
+fn tap_away(c: &mut Client) -> String {
+    c.ok(json!({ "op": "tap", "target": at(300.0, 250.0) }))
+        .text
+}
+
+fn back(c: &mut Client) -> String {
+    c.ok(json!({ "op": "press_key", "key": "BrowserBack" }))
+        .text
+}
+
+const CLOSED: &str = "closed the keyboard; the app got no key";
+
+#[test]
+fn a_told_app_has_the_room_the_bars_and_the_keyboard_leave() {
+    let (_app, mut c) = phone(true);
+    let f = facts(&mut c);
+    assert_eq!(f["room"], json!([0.0, 27.0, 360.0, 732.0]), "{f}");
+    assert_eq!(f["keyboard_up"], false);
+
+    let reply = tap_field(&mut c, "Name");
+    assert!(reply.contains(" · settled"), "{reply}");
+    let f = facts(&mut c);
+    assert_eq!(f["room"], json!([0.0, 27.0, 360.0, 438.0]), "{f}");
+    assert_eq!(f["keyboard_up"], true);
+
+    tap_away(&mut c);
+    let f = facts(&mut c);
+    assert_eq!(f["room"], json!([0.0, 27.0, 360.0, 732.0]), "{f}");
+    assert_eq!(f["keyboard_up"], false);
+}
+
+#[test]
+fn an_app_that_does_not_ask_is_told_nothing() {
+    let (_app, mut c) = phone(false);
+    let whole = json!([0.0, 0.0, 360.0, 780.0]);
+    assert_eq!(facts(&mut c)["room"], whole);
+    tap_field(&mut c, "Name");
+    let f = facts(&mut c);
+    assert_eq!((&f["room"], &f["keyboard_up"]), (&whole, &json!(true)));
+}
+
+#[test]
+fn a_mac_run_has_no_bars_and_no_keyboard() {
+    let (_app, mut c) = start("mac", &[(TOLD_ENV, "1"), (SIZE_ENV, "360x780")]);
+    let field = c.ref_of("textinput", "Name");
+    c.click(&field);
+    let f = facts(&mut c);
+    assert_eq!(f["room"], json!([0.0, 0.0, 360.0, 780.0]), "{f}");
+    assert_eq!(f["keyboard_up"], false);
+}
+
+#[test]
+fn the_keyboard_stays_up_from_field_to_field() {
+    for told in [true, false] {
+        let (_app, mut c) = phone(told);
+        for field in ["Name", "City", "Name"] {
+            tap_field(&mut c, field);
+        }
+        let f = facts(&mut c);
+        assert_eq!((&f["rises"], &f["keyboard_up"]), (&json!(1), &json!(true)));
+    }
+}
+
+#[test]
+fn a_page_that_hides_its_own_field_settles_with_the_keyboard_up() {
+    let (_app, mut c) = phone(true);
+    let reply = tap_field(&mut c, "Low");
+    assert!(reply.contains(" · settled"), "{reply}");
+    let f = facts(&mut c);
+    assert_eq!((&f["rises"], &f["keyboard_up"]), (&json!(1), &json!(true)));
+
+    // Back gives the room again, so the field shows and asks; the keyboard stays closed.
+    let reply = back(&mut c);
+    assert!(reply.starts_with(CLOSED), "{reply}");
+    assert!(reply.contains(" · settled"), "{reply}");
+    let f = facts(&mut c);
+    assert_eq!((&f["rises"], &f["keyboard_up"]), (&json!(1), &json!(false)));
+    assert_eq!(f["room"][3], 732.0);
+}
+
+#[test]
+fn back_closes_the_keyboard_before_it_reaches_the_app() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    assert!(back(&mut c).starts_with(CLOSED));
+    let f = facts(&mut c);
+    assert_eq!((&f["backs"], &f["keyboard_up"]), (&json!(0), &json!(false)));
+
+    let reply = back(&mut c);
+    assert!(!reply.contains(CLOSED), "{reply}");
+    assert_eq!(facts(&mut c)["backs"], 1);
+
+    tap_field(&mut c, "Name");
+    assert_eq!(facts(&mut c)["keyboard_up"], true, "a new tap raises it");
+}
+
+#[test]
+fn a_phone_on_its_side_tells_of_the_camera_and_the_bar_on_the_right() {
+    let (_app, mut c) = start("phone", &[(TOLD_ENV, "1"), (SIZE_ENV, "780x360")]);
+    assert_eq!(facts(&mut c)["room"], json!([27.0, 30.0, 732.0, 360.0]));
+    tap_field(&mut c, "Name");
+    assert_eq!(facts(&mut c)["room"], json!([27.0, 30.0, 732.0, 160.0]));
+}
+
+#[test]
+fn a_zoomed_app_is_told_in_its_own_points() {
+    let (_app, mut c) = phone(true);
+    c.command("zoom", json!({ "factor": 1.25 }));
+    let f = facts(&mut c);
+    let room: Vec<f64> = serde_json::from_value(f["room"].clone()).expect("a box");
+    let wanted = [0.0, 27.0 / 1.25, 288.0, 732.0 / 1.25];
+    let close = room.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.01);
+    assert!(close, "{f}");
+}
+
+#[test]
+fn an_app_that_sets_its_own_safe_area_wins() {
+    let (_app, mut c) = start("phone", &[(TOLD_ENV, "1"), (OWN_TOP_ENV, "50")]);
+    assert_eq!(facts(&mut c)["room"], json!([0.0, 50.0, 360.0, 780.0]));
+}
+
+#[test]
+fn an_app_that_clears_what_egui_keeps_still_hears_of_the_keyboard() {
+    let (_app, mut c) = phone(true);
+    tap_field(&mut c, "Name");
+    c.command("forget", json!({}));
+    assert_eq!(facts(&mut c)["keyboard_up"], true);
+}
+
+#[test]
+fn a_told_app_in_a_tiny_window_stays_up() {
+    let (_app, mut c) = start("phone", &[(TOLD_ENV, "1"), (SIZE_ENV, "60x40")]);
+    c.ok(json!({ "op": "scene" }));
+    c.ok(json!({ "op": "resize", "width": 5.0, "height": 5.0 }));
+}
+
+#[test]
+fn the_bars_can_be_switched_off() {
+    let (_app, mut c) = start("phone", &[(TOLD_ENV, "1"), (BARS_ENV, "none")]);
+    tap_field(&mut c, "Name");
+    back(&mut c);
+    let f = facts(&mut c);
+    assert_eq!(f["room"], json!([0.0, 0.0, 360.0, 780.0]), "{f}");
+    assert_eq!((&f["backs"], &f["keyboard_up"]), (&json!(1), &json!(false)));
+}
+
+#[test]
+fn a_misspelt_bars_setting_stops_the_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut command = common::command("bars", dir.path(), &[(BARS_ENV, "off")]);
+    let mut child = command.stdin(Stdio::null()).spawn().expect("spawn");
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("a status") {
+            break status;
+        }
+        if std::time::Instant::now() > end {
+            let _ = child.kill();
+            panic!("it started");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let words = common::read(&dir.path().join(STDERR_FILE));
+    assert!(
+        !status.success() && words.contains("EGUI_HEADLESS_BARS=off: expected none"),
+        "{words}"
+    );
+}

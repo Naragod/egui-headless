@@ -5,6 +5,7 @@
 
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
+pub mod bars_app;
 #[path = "../../examples/demo.rs"]
 pub mod demo;
 pub mod edge;
@@ -24,13 +25,14 @@ pub const CHILD_ENV: &str = "EGUI_HEADLESS_TEST_CHILD";
 pub const READY_FILE: &str = "ready.json";
 /// The file in an app's folder that its stderr goes to.
 pub const STDERR_FILE: &str = "stderr.log";
-const SETTINGS: [&str; 6] = [
+const SETTINGS: [&str; 7] = [
     SIZE_ENV,
     SURFACE_ENV,
     egui_headless::ADDR_ENV,
     egui_headless::TOKEN_ENV,
     egui_headless::PIXELS_PER_POINT_ENV,
     egui_headless::THEME_ENV,
+    egui_headless::BARS_ENV,
 ];
 
 /// The body of each test binary's `child` test: start the app [`CHILD_ENV`] names, if any.
@@ -42,6 +44,7 @@ pub fn run_child() {
         "demo" => demo::main(),
         "probe" => probe::main(),
         "edge" => edge::main(),
+        "bars" => bars_app::main(),
         other => panic!("no test app named {other}"),
     };
     // `run` comes back only when the app could not start.
