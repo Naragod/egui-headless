@@ -99,7 +99,15 @@ enum Shortcut {
     Paste,
 }
 
-fn shortcut(key: Key, m: egui::Modifiers) -> Option<Shortcut> {
+/// The shortcut a window makes of `key`. A Windows window also takes the older keys, whatever
+/// else is held down (egui-winit 0.38, `is_cut_command` and its two neighbours).
+fn shortcut(key: Key, m: egui::Modifiers, windows: bool) -> Option<Shortcut> {
+    match key {
+        Key::Delete if windows && m.shift => return Some(Shortcut::Cut),
+        Key::Insert if windows && m.ctrl => return Some(Shortcut::Copy),
+        Key::Insert if windows && m.shift => return Some(Shortcut::Paste),
+        _ => {}
+    }
     if !m.command || m.alt {
         return None;
     }
@@ -113,8 +121,13 @@ fn shortcut(key: Key, m: egui::Modifiers) -> Option<Shortcut> {
 
 /// The events a key makes: a clipboard shortcut as its copy, cut, or paste event, which
 /// pastes `clipboard`; any other key as a press and release.
-pub(crate) fn key_events(key: Key, modifiers: egui::Modifiers, clipboard: &str) -> Vec<Event> {
-    match shortcut(key, modifiers) {
+pub(crate) fn key_events(
+    key: Key,
+    modifiers: egui::Modifiers,
+    windows: bool,
+    clipboard: &str,
+) -> Vec<Event> {
+    match shortcut(key, modifiers, windows) {
         Some(Shortcut::Copy) => vec![Event::Copy],
         Some(Shortcut::Cut) => vec![Event::Cut],
         Some(Shortcut::Paste) => vec![Event::Paste(clipboard.to_owned())],
@@ -308,10 +321,27 @@ mod tests {
     #[test]
     fn clipboard_shortcuts_need_command() {
         let cmd = egui::Modifiers::COMMAND;
-        assert_eq!(shortcut(Key::V, cmd), Some(Shortcut::Paste));
-        assert_eq!(shortcut(Key::C, cmd), Some(Shortcut::Copy));
-        assert_eq!(shortcut(Key::V, egui::Modifiers::NONE), None);
-        assert_eq!(shortcut(Key::A, cmd), None);
+        for windows in [true, false] {
+            assert_eq!(shortcut(Key::V, cmd, windows), Some(Shortcut::Paste));
+            assert_eq!(shortcut(Key::C, cmd, windows), Some(Shortcut::Copy));
+            assert_eq!(shortcut(Key::V, egui::Modifiers::NONE, windows), None);
+            assert_eq!(shortcut(Key::A, cmd, windows), None);
+        }
+    }
+
+    #[test]
+    fn the_older_clipboard_keys_work_on_windows_alone() {
+        let (shift, ctrl) = (egui::Modifiers::SHIFT, egui::Modifiers::CTRL);
+        for (key, m, want) in [
+            (Key::Delete, shift, Shortcut::Cut),
+            (Key::Insert, ctrl, Shortcut::Copy),
+            (Key::Insert, shift, Shortcut::Paste),
+            (Key::Insert, ctrl | shift, Shortcut::Copy),
+        ] {
+            assert_eq!(shortcut(key, m, true), Some(want));
+            assert_eq!(shortcut(key, m, false), None);
+        }
+        assert_eq!(shortcut(Key::Delete, egui::Modifiers::NONE, true), None);
     }
 
     #[test]
@@ -326,10 +356,13 @@ mod tests {
     fn a_paste_carries_the_stand_in_clipboard() {
         let cmd = egui::Modifiers::COMMAND;
         assert_eq!(
-            key_events(Key::V, cmd, "Call Sam"),
+            key_events(Key::V, cmd, false, "Call Sam"),
             vec![Event::Paste("Call Sam".into())]
         );
-        assert_eq!(key_events(Key::A, cmd, "x"), press_and_release(Key::A, cmd));
+        assert_eq!(
+            key_events(Key::A, cmd, false, "x"),
+            press_and_release(Key::A, cmd)
+        );
     }
 
     #[test]
