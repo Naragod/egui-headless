@@ -3,6 +3,7 @@
 
 use super::grid::Grid;
 use super::refs::TALL as ROW_TALL;
+use super::write::is_zero_width;
 use super::{Fill, FillKind, FrameCapture, GlyphCheck, Scene, Section, TextRun, Viewport, Widget};
 use accesskit::{Node, NodeId, Role};
 use ahash::{AHashMap as HashMap, AHashSet as HashSet};
@@ -896,7 +897,7 @@ fn missing_glyphs(
             .unwrap_or_default()
             .chars()
         {
-            if c.is_whitespace() || c.is_control() || out.contains(&c) {
+            if c.is_whitespace() || c.is_control() || is_zero_width(c) || out.contains(&c) {
                 continue;
             }
             let has = *memo

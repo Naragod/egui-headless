@@ -532,7 +532,7 @@ fn words_in(text: &str, full: bool) -> String {
 
 /// A mark that takes no room and draws nothing: zero-width spaces and joiners, direction
 /// marks, the byte order mark, variation selectors, and a soft hyphen.
-fn is_zero_width(c: char) -> bool {
+pub(super) fn is_zero_width(c: char) -> bool {
     matches!(
         c,
         '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
