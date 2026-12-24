@@ -5,7 +5,7 @@ mod common;
 use common::{App, by_ref, find};
 use egui_headless::BARS_ENV;
 use egui_headless::protocol::SURFACE_ENV;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// Not a test: the entry point the other tests start as an app process.
@@ -41,6 +41,34 @@ fn ticking(envs: &[(&str, &str)], tasks: usize, op: &str) -> (Duration, Duration
         })
         .collect();
     (percentile(samples.clone(), 0.5), percentile(samples, 0.95))
+}
+
+/// The p50 of 50 clicks on one button, to a target its ref or its name gives.
+fn clicking(target: impl Fn(&str) -> Value) -> Duration {
+    let app = App::start("demo");
+    let mut c = app.client();
+    c.command("seed", json!({ "n": 200 }));
+    let help = c.ref_of("button", "Help");
+    let samples = (0..50)
+        .map(|_| {
+            let began = Instant::now();
+            c.ok(json!({ "op": "click", "target": target(&help) }));
+            began.elapsed()
+        })
+        .collect();
+    percentile(samples, 0.5)
+}
+
+#[test]
+#[ignore = "a measurement; run it alone in release"]
+fn a_click_by_name_costs_what_one_by_ref_does() {
+    let by_ref = clicking(by_ref);
+    let by_name = clicking(|_| json!({ "named": { "name": "Help" } }));
+    eprintln!("click plus diff over 50 calls: p50 {by_name:?} by name, {by_ref:?} by ref");
+    assert!(
+        by_name < by_ref.mul_f32(1.2),
+        "{by_name:?} against {by_ref:?}"
+    );
 }
 
 #[test]
