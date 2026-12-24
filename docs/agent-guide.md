@@ -4,7 +4,7 @@ This guide is for an AI agent that tests a change to an egui or eframe app. It a
 
 ## The loop
 
-1. **Start.** `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. Give a size, so the layout is the same each run. If it returns `building`, call it again with the same arguments.
+1. **Start.** `app_start {"command": "cargo", "args": ["run"], "size": [640, 480]}`. Give a size, so the layout is the same each run. If it returns `building`, call it again with the same arguments. To test a phone, tablet, or Windows look, [name the surface](#phones-tablets-and-windows).
 2. **Set up.** `app_commands` lists what the app offers, like `seed`. Use them to load data quickly instead of clicking it in.
 3. **Read.** `ui_scene` once, to learn the refs. After that, `ui_find {"text": "..."}` reads just the rows you care about.
 4. **Act.** `ui_click`, `ui_type_text`, `ui_press_key`, and the rest. Each one returns a diff: what changed since your last read. Put steps that go together in one `ui_batch`.
@@ -128,6 +128,7 @@ y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @9
 | Part | Meaning |
 |---|---|
 | `scene 2` | The read's number. Diffs name it: `scene 3 since 2` |
+| `phone` | After the number: the surface `app_start` named, if it did |
 | `640x480 pt @1x` | Window size in points, and pixels per point. Past 1x the pixels show too: `640x480 pt (1280x960 px) @2x`, the size of a picture. An app that zooms shows `(zoom 1.1)`: its points are the window's over the zoom, and its pictures keep the window's pixels: `1164x709 pt (1280x780 px) @1.1x (zoom 1.1)` |
 | `settled` | Nothing is moving and no tooltip is on its way. `moving` means a spinner or fade was still going after `max_ms` |
 | `focus w33gpkw button "Delete" (hidden, in the list at y86-306)` | The widget that holds keyboard focus, on every read, even out of view |
@@ -295,6 +296,63 @@ scene 3 · 4 hovers
 
 A target it cannot reach, like a gone ref, gets its refusal on its line, and the rest go on. `max_ms` is the wait at each one. It takes 1 to 60 targets. The next diff runs from the last hover, and the tooltips the reply named stay out of the next `seen since last read`.
 
+## Phones, tablets, and Windows
+
+Give `app_start` the surface you test: `phone`, `tablet`, `windows`, or `mac`. With none, the run is the machine it runs on.
+
+```
+app_start {"command": "cargo", "args": ["run", "--example", "demo"], "surface": "phone"}
+```
+
+```
+ready: demo (pid 24358) at 127.0.0.1:59594 · phone: act with ui_tap, ui_hold, ui_swipe, ui_pinch
+```
+
+| Surface | Mouse tools | Finger tools | Shortcut key | Size, unless you give one |
+|---|---|---|---|---|
+| `phone` | Refused | Work | Ctrl | 360 x 780 points at 3x, a Galaxy S22 or S24 |
+| `tablet` | Refused | Work | Ctrl | 753 x 1205 points at 2.125x, a Galaxy Tab S11 |
+| `windows` | Work | Work | Ctrl | The app's own |
+| `mac` | Work | Refused | Cmd | The app's own |
+
+- The mouse tools are `ui_click`, `ui_hover`, `ui_hover_many`, `ui_scroll`, and `ui_drag`. The finger tools are the four below. Every other tool works on every surface.
+- A refusal names the way out: `bad_request: ui_click is a mouse; this run is a phone. Use ui_tap.`
+- A phone or tablet app fills the screen, so the app's smallest and largest window do not count. `ui_resize {"width": 780, "height": 360}` turns the phone on its side.
+- The app is still built for your machine. Code under `#[cfg(target_os = "android")]` or `cfg!(windows)` acts as your machine's. Status bars, the pop-up keyboard, and the camera cutout are not shown.
+
+| Tool | What the finger does |
+|---|---|
+| `ui_tap {"ref": "w3f9ak2"}` | Down, about 80 ms, up. Refused where a click is |
+| `ui_hold {"ref": "w3f9ak2"}` | Down, still for `ms` (default 1000, at most 10000), up. Reads a tooltip, opens a long-press menu |
+| `ui_swipe {"from": "w3f9ak2", "dy": -300}` | Down, a straight move over about 200 ms, up. Give `dx` and `dy`, or `to`. Negative `dy` goes down a list, as on `ui_scroll` |
+| `ui_pinch {"ref": "w3f9ak2", "scale": 2}` | Two fingers on the target. Above 1 spreads, below 1 closes; 0.1 to 10 |
+
+After a lift nothing points at the screen, so nothing stays hovered. `ui_type_text` taps its field on a phone or tablet. On `windows` it uses what pointed last.
+
+A hold replies in two parts:
+
+```
+while held 1000 ms at 80,18:
+scene 2 since 1 · settled
++ wcgenpp label "Opens a short guide to the app" y39 @66-245
+after the lift:
+scene 3 since 2 · settled
+- wcgenpp label "Opens a short guide to the app" y39 @66-245
+```
+
+- egui takes a press past 0.8 s for a long press, unless the app sets another time. A shorter hold is a slow tap and still clicks. A lift within 50 ms of that time gets a note, since it may do neither.
+- To see a pressed color, hold for less than a long press and take the picture then: `{"ref": "w3f9ak2", "ms": 300, "path": "shots/held.png"}`. egui drops the pressed look once the long press fires.
+- A button with both a tooltip and a long-press menu shows the menu alone.
+
+A swipe lifts while it moves, so a list coasts on for up to 4 s. The reply waits for it, 5000 ms at most unless you set `max_ms`.
+
+- `"rest": true` holds the finger still before the lift. The list then moves as far as the finger did. Use it for a slider or a sheet, and with `frames_at`, which reads the screen at each stop.
+- The first swipe of a run scrolls no list. egui lets a finger scroll once it has seen a touch, on a phone too. The reply says so; swipe again.
+- Swipe from more than one place. A chart that takes drags keeps the page still when a swipe starts on it, and `ui_scroll` would pass over that fault.
+- A swipe past the edge is refused with the farthest it may go. So is one too short to be more than a tap.
+
+In a `ui_batch`, a step before the last keeps what its hold, swipe, or drag showed, as `step 2: while held 1000 ms at ...`.
+
 ## Edges
 
 `ui_edges` lists the left and right edges that two or more boxes share, and calls out an edge a few points off a column, the kind of fault the eye finds and the numbers hide. Boxes are the widgets that show and the boxes drawn with an outline, like a card or a group frame. A window, a pop-up, and a tooltip each line up on their own, never with the page under them. It takes `region` and `root`, as `ui_scene` does.
@@ -330,7 +388,7 @@ Every failed call starts with a kind, then words. The words say what happened an
 | Kind | Means | What to do |
 |---|---|---|
 | `bad_args` | A tool argument is wrong or misspelt: `ui_click takes no rf; it takes app, button, ...` | Fix the argument |
-| `bad_request` | The app refused the request. The ref was never shown, or is out of view, or is covered by a window, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
+| `bad_request` | The app refused the request. The surface has no such pointer, like a mouse on a phone. Or the ref was never shown, or is out of view, or is covered by a window, or lies under a widget that would take the click. Or a click named a disabled widget, which would do nothing. Or it named a list whose rows take the click everywhere: click a row in it. Or the point lies outside the window. Or `ui_type_text` clicked a field that took no focus, so nothing was typed | Read the words. Use the tool they name. Scroll, resize, close the window, or enable the control first. Use a ref from a scene |
 | `ref_gone` | The ref named something that changed or left. The words list refs with the same words | Read the scene again, or use a listed ref |
 | `ui_blocked` | The app's own code held its UI thread for 2 s, like a file dialog or a long task | `running`: it will finish; do not send it again. `dropped`: it never ran; send it again after a read answers |
 | `timeout` | `ui_wait_for` saw no such words in `max_ms` | Check the words, give a longer `max_ms`, or read the scene |
@@ -340,9 +398,9 @@ Every failed call starts with a kind, then words. The words say what happened an
 | `building` | The app has not written its ready file yet | Call `app_start` again with the same arguments |
 | `exited` | The app quit. The words hold the end of its stderr | Read the stderr; fix the command or the build |
 | `panicked` | The app panicked. The words hold the panic | Read the panic; `app_log` has more |
-| `refused` | The app's ready file is bad or from another version | Rebuild the app and the server from the same version |
+| `refused` | The app's ready file is bad or from another version, or the app is too old to take a `surface` | Rebuild the app and the server from the same version |
 | `bad_token` | Wrong token on the wire | Read the token from the ready file again |
-| `io` | The connection broke | `app_list` to see the state; start the app again |
+| `io` | The connection broke, or a picture could not be saved | `app_list` to see the state; start the app again. When the words say a hold ran, do not send it again |
 
 Two refusals, word for word:
 
@@ -351,7 +409,7 @@ bad_request: wsw4mnm button "Delete" is out of view; scroll or resize first
 bad_request: w5ri568 button "Add" is disabled, so a click would do nothing; none was sent. Enable it first, or read the screen for why it is off
 ```
 
-Each action and read waits for the screen to settle, up to `max_ms` (default 1500). A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
+Each action and read waits for the screen to settle, up to `max_ms` (default 1500; 5000 for a swipe). A wait may last at most 60000 ms. Past that, `max_ms` is refused as `bad_args`.
 
 ## What the scene cannot see
 
@@ -471,7 +529,7 @@ Each answer is one line with the same `id`. The text is in `result.content[0].te
 EGUI_HEADLESS=1 EGUI_HEADLESS_READY=/tmp/demo-ready.json EGUI_HEADLESS_SIZE=640x480 cargo run --example demo
 ```
 
-Keep the app's stdin open; it quits when stdin closes. Once the port is open, the app writes the ready file:
+`EGUI_HEADLESS_SURFACE=phone` names a surface. Keep the app's stdin open; it quits when stdin closes. Once the port is open, the app writes the ready file:
 
 ```json
 {"egui_headless":1,"addr":"127.0.0.1:61234","token":"c767fc6fa79e1683c6c33cce30b42fb8","pid":79219,"app":"demo"}
@@ -489,4 +547,4 @@ Connect to `addr` over TCP. Send one JSON line per request, with the token, an `
 → {"token": "c767…", "id": 6, "op": "command", "name": "seed", "args": {"n": 3}}
 ```
 
-The ops are `info`, `scene`, `find`, `edges`, `click`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
+The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `wait_for`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
