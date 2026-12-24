@@ -34,7 +34,8 @@ jobs:
       - name: The oldest Rust we support
         run: cargo +1.95 check --locked --workspace
 
-  # Systems this repo has no test run for, checked by the compiler alone.
+  # Lints the Windows code, and checks two systems that no test here runs on: Windows on Arm
+  # and Android.
   cross:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -86,4 +87,4 @@ jobs:
       - run: cargo nextest run --locked --profile ci ${{ matrix.packages }}
       - name: The demo app, driven by the MCP server
         if: runner.os != 'Windows'
-        run: cargo test --locked -p egui-headless-mcp --test e2e -- --ignored demo
+        run: cargo nextest run --locked --profile ci -p egui-headless-mcp --test e2e --run-ignored only demo
