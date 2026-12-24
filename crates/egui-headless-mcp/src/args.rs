@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use egui_headless::protocol::{self as wire, DEFAULT_MAX_MS, MAX_WAIT_MS, Request, Target};
+use egui_headless::protocol::{
+    self as wire, DEFAULT_HOLD_MS, DEFAULT_MAX_MS, DEFAULT_SWIPE_MAX_MS, MAX_WAIT_MS, Request,
+    Target,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -140,7 +143,11 @@ impl Then {
 
 /// A wait in ms: the default when none is given, refused past the ceiling.
 fn max_ms(given: Option<u64>) -> Result<u64, ArgError> {
-    match given.unwrap_or(DEFAULT_MAX_MS) {
+    max_ms_or(given, DEFAULT_MAX_MS)
+}
+
+fn max_ms_or(given: Option<u64>, default: u64) -> Result<u64, ArgError> {
+    match given.unwrap_or(default) {
         ms if ms > MAX_WAIT_MS => Err(ArgError(format!(
             "max_ms is at most {MAX_WAIT_MS}; got {ms}"
         ))),
@@ -222,6 +229,26 @@ impl From<SeverityArg> for wire::Severity {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceArg {
+    Mac,
+    Windows,
+    Phone,
+    Tablet,
+}
+
+impl From<SurfaceArg> for wire::Surface {
+    fn from(surface: SurfaceArg) -> Self {
+        match surface {
+            SurfaceArg::Mac => wire::Surface::Mac,
+            SurfaceArg::Windows => wire::Surface::Windows,
+            SurfaceArg::Phone => wire::Surface::Phone,
+            SurfaceArg::Tablet => wire::Surface::Tablet,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StartArgs {
     /// Default: cargo's --example, --bin, or -p, else the program.
@@ -235,7 +262,11 @@ pub struct StartArgs {
     pub cwd: Option<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// [width, height] in points. Default: the app's.
+    /// phone, tablet: a finger; mac: a mouse; windows: both. Default this machine.
+    #[serde(default)]
+    #[schemars(with = "SurfaceArg")]
+    pub surface: Option<SurfaceArg>,
+    /// [width, height] in points.
     #[serde(default)]
     pub size: Option<[u32; 2]>,
     /// Seconds before "building". Default 60.
@@ -252,6 +283,7 @@ impl StartArgs {
             cwd: self.cwd,
             env: self.env,
             size: self.size,
+            surface: self.surface.map(Into::into),
         };
         let wait_s = self.wait_s.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S);
         (self.app, spec, Duration::from_secs(wait_s))
@@ -481,7 +513,7 @@ pub struct ClickArgs {
     /// Default primary.
     #[serde(default)]
     pub button: ButtonArg,
-    /// command is Cmd on macOS, Ctrl elsewhere.
+    /// command: Cmd on a mac, else Ctrl.
     #[serde(default)]
     pub modifiers: Vec<Modifier>,
     #[serde(flatten)]
@@ -495,6 +527,119 @@ impl ToRequest for ClickArgs {
             target: self.spot.target()?,
             button: self.button.into(),
             modifiers: modifiers(&self.modifiers),
+            observe,
+            max_ms,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TapArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    #[serde(flatten)]
+    pub spot: Spot,
+    #[serde(flatten)]
+    pub then: Then,
+}
+
+impl ToRequest for TapArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        let (observe, max_ms) = self.then.parts()?;
+        Ok(Request::Tap {
+            target: self.spot.target()?,
+            observe,
+            max_ms,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HoldArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    #[serde(flatten)]
+    pub spot: Spot,
+    /// Default 1000.
+    #[serde(default)]
+    pub ms: Option<u64>,
+    /// A PNG from before the lift.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(flatten)]
+    pub then: Then,
+}
+
+impl ToRequest for HoldArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        let (observe, max_ms) = self.then.parts()?;
+        Ok(Request::Hold {
+            target: self.spot.target()?,
+            ms: self.ms.unwrap_or(DEFAULT_HOLD_MS),
+            path: self.path.map(absolute),
+            observe,
+            max_ms,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwipeArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    pub from: At,
+    #[serde(default)]
+    #[schemars(with = "At")]
+    pub to: Option<At>,
+    #[serde(default)]
+    pub dx: f32,
+    #[serde(default)]
+    pub dy: f32,
+    /// Lift at rest: no coast.
+    #[serde(default)]
+    pub rest: bool,
+    // As on ui_drag. The app refuses it without rest, which keeps the tool list short.
+    #[serde(default)]
+    pub frames_at: Vec<f32>,
+    #[serde(flatten)]
+    pub then: Then,
+}
+
+impl ToRequest for SwipeArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        let delta = Some([self.dx, self.dy]).filter(|d| *d != [0.0, 0.0]);
+        if self.to.is_some() == delta.is_some() {
+            return Err(ArgError("give to, or dx and dy, not both".into()));
+        }
+        Ok(Request::Swipe {
+            from: self.from.into(),
+            to: self.to.map(Target::from),
+            delta,
+            rest: self.rest,
+            frames_at: self.frames_at,
+            observe: self.then.observe.into(),
+            max_ms: max_ms_or(self.then.max_ms, DEFAULT_SWIPE_MAX_MS)?,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PinchArgs {
+    #[serde(flatten)]
+    pub pick: Pick,
+    #[serde(flatten)]
+    pub spot: Spot,
+    pub scale: f32,
+    #[serde(flatten)]
+    pub then: Then,
+}
+
+impl ToRequest for PinchArgs {
+    fn request(self) -> Result<Request, ArgError> {
+        let (observe, max_ms) = self.then.parts()?;
+        Ok(Request::Pinch {
+            target: self.spot.target()?,
+            scale: self.scale,
             observe,
             max_ms,
         })
@@ -578,7 +723,7 @@ pub struct PressKeyArgs {
     pub pick: Pick,
     /// As egui names it: Enter, Tab, ArrowDown, A.
     pub key: String,
-    /// command is Cmd on macOS, Ctrl elsewhere.
+    /// command: Cmd on a mac, else Ctrl.
     #[serde(default)]
     pub modifiers: Vec<Modifier>,
     #[serde(flatten)]
@@ -809,6 +954,10 @@ fn step_request(step: Step, observe: ObserveArg, max_ms: Option<u64>) -> Result<
     }
     match step.tool.as_str() {
         "ui_click" => parse_step::<ClickArgs>(step, observe, max_ms),
+        "ui_tap" => parse_step::<TapArgs>(step, observe, max_ms),
+        "ui_hold" => parse_step::<HoldArgs>(step, observe, max_ms),
+        "ui_swipe" => parse_step::<SwipeArgs>(step, observe, max_ms),
+        "ui_pinch" => parse_step::<PinchArgs>(step, observe, max_ms),
         "ui_hover" => parse_step::<HoverArgs>(step, observe, max_ms),
         "ui_type_text" => parse_step::<TypeTextArgs>(step, observe, max_ms),
         "ui_press_key" => parse_step::<PressKeyArgs>(step, observe, max_ms),
@@ -860,7 +1009,7 @@ fn parse<T: ToRequest + serde::de::DeserializeOwned>(
 mod tests {
     use super::*;
     use serde_json::json;
-    use wire::{ClickButton, Format, Modifiers, Observe, Severity};
+    use wire::{ClickButton, Format, Modifiers, Observe, Severity, Surface};
 
     /// Every wire value reads back as itself through the copy, and the defaults agree.
     fn pinned<A, W>(every: &[W])
@@ -907,6 +1056,19 @@ mod tests {
             ClickButton::Middle,
         ]);
         pinned::<FormatArg, _>(&[Format::Rows, Format::Table]);
+        let _ = |s: Surface| match s {
+            Surface::Mac | Surface::Windows | Surface::Phone | Surface::Tablet => (),
+        };
+        for wire in [
+            Surface::Mac,
+            Surface::Windows,
+            Surface::Phone,
+            Surface::Tablet,
+        ] {
+            let copy: SurfaceArg =
+                serde_json::from_value(json!(wire.name())).expect("the copy lacks a name");
+            assert_eq!(Surface::from(copy), wire);
+        }
         pinned::<SeverityArg, _>(&[Severity::Note, Severity::Warn, Severity::Error]);
         let all: Vec<Modifier> =
             serde_json::from_value(json!(["shift", "ctrl", "alt", "command"])).expect("names");
@@ -937,6 +1099,8 @@ mod tests {
         assert_eq!(wait, Duration::from_secs(60));
         let (_, _, wait) = start(json!({"command": "cargo", "wait_s": 9999}));
         assert_eq!(wait, Duration::from_secs(600));
+        let (_, spec, _) = start(json!({"command": "cargo", "surface": "phone"}));
+        assert_eq!(spec.surface, Some(Surface::Phone));
     }
 
     #[test]
@@ -1065,6 +1229,99 @@ mod tests {
         assert!(parse::<ClickArgs>(json!({})).is_err());
         assert!(parse::<ClickArgs>(json!({"x": 1})).is_err());
         assert!(parse::<ClickArgs>(json!({"ref": "w1", "x": 1, "y": 2})).is_err());
+    }
+
+    #[test]
+    fn tap_maps() {
+        assert_eq!(
+            parse::<TapArgs>(json!({"x": 10, "y": 20, "observe": "none"})),
+            Ok(Request::Tap {
+                target: Target::Point([10.0, 20.0]),
+                observe: Observe::None,
+                max_ms: DEFAULT_MAX_MS
+            })
+        );
+    }
+
+    #[test]
+    fn hold_maps_and_lasts_a_long_press_by_default() {
+        let hold = |ms, path| {
+            Ok(Request::Hold {
+                target: Target::Ref("w1".into()),
+                ms,
+                path,
+                observe: Observe::Diff,
+                max_ms: DEFAULT_MAX_MS,
+            })
+        };
+        assert_eq!(parse::<HoldArgs>(json!({"ref": "w1"})), hold(1000, None));
+        assert_eq!(
+            parse::<HoldArgs>(json!({"ref": "w1", "ms": 300, "path": "/tmp/held.png"})),
+            hold(300, Some("/tmp/held.png".into()))
+        );
+    }
+
+    #[test]
+    fn swipe_takes_an_end_or_a_distance_and_waits_out_a_coast() {
+        let swipe = |to, delta, rest, frames_at, max_ms| {
+            Ok(Request::Swipe {
+                from: Target::Ref("w1".into()),
+                to,
+                delta,
+                rest,
+                frames_at,
+                observe: Observe::Diff,
+                max_ms,
+            })
+        };
+        assert_eq!(
+            parse::<SwipeArgs>(json!({"from": "w1", "dy": -300})),
+            swipe(None, Some([0.0, -300.0]), false, vec![], 5000)
+        );
+        assert_eq!(
+            parse::<SwipeArgs>(
+                json!({"from": "w1", "to": [5, 6], "rest": true, "frames_at": [0.5], "max_ms": 9})
+            ),
+            swipe(Some(Target::Point([5.0, 6.0])), None, true, vec![0.5], 9)
+        );
+        for wrong in [
+            json!({"from": "w1"}),
+            json!({"from": "w1", "to": "w2", "dx": 5}),
+            json!({"from": "w1", "dx": 5, "max_ms": 60_001}),
+        ] {
+            assert!(parse::<SwipeArgs>(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn pinch_maps() {
+        assert_eq!(
+            parse::<PinchArgs>(json!({"ref": "w1", "scale": 1.5})),
+            Ok(Request::Pinch {
+                target: Target::Ref("w1".into()),
+                scale: 1.5,
+                observe: Observe::Diff,
+                max_ms: DEFAULT_MAX_MS
+            })
+        );
+        assert!(parse::<PinchArgs>(json!({"ref": "w1"})).is_err());
+    }
+
+    #[test]
+    fn a_batch_runs_every_finger_act() {
+        let batch: BatchArgs = serde_json::from_value(json!({"steps": [
+            {"tool": "ui_tap", "ref": "w1"},
+            {"tool": "ui_hold", "ref": "w1"},
+            {"tool": "ui_swipe", "from": "w1", "dy": -9},
+            {"tool": "ui_pinch", "ref": "w1", "scale": 2}
+        ]}))
+        .expect("parse");
+        let ops: Vec<String> = batch_requests(batch)
+            .expect("map")
+            .iter()
+            .map(|r| json!(r)["op"].as_str().expect("an op").to_owned())
+            .collect();
+        assert_eq!(ops, ["tap", "hold", "swipe", "pinch"]);
     }
 
     #[test]

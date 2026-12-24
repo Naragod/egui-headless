@@ -89,6 +89,25 @@ pub fn key_stop(index: usize, status: &str) -> String {
     format!("step {} focus {focus}", index + 1)
 }
 
+/// What a step of a batch that read nothing back still said beside its status: what showed
+/// under a held finger or at a stop, and any note, as `step 2: ...`.
+pub fn act_lines(index: usize, reply: &str) -> Option<String> {
+    let (said, _status) = reply.trim_end().rsplit_once('\n')?;
+    // The heading of the end part has nothing under it once the status is gone.
+    let said = ["after the lift:", "at the end:"]
+        .iter()
+        .find_map(|end| said.strip_suffix(end))
+        .unwrap_or(said);
+    Some(format!("step {}: {}", index + 1, said.trim_end()))
+}
+
+/// A failure of one step, with what the steps before it said after its own words.
+pub fn step_fail(index: usize, total: usize, fail: &Fail, said: &[String]) -> Fail {
+    let head = format!("step {} of {total}: {}", index + 1, fail.text);
+    let lines: Vec<String> = std::iter::once(head).chain(said.iter().cloned()).collect();
+    Fail::new(&fail.kind, lines.join("\n"))
+}
+
 /// A reply with `lines` ahead of its text.
 pub fn with_lines_ahead(mut reply: Reply, lines: &[String]) -> Reply {
     if !lines.is_empty() {
@@ -165,6 +184,31 @@ mod tests {
             key_stop(0, "ok · scene 5 · settled"),
             "step 1 focus unknown"
         );
+    }
+
+    #[test]
+    fn a_middle_act_keeps_all_but_its_status() {
+        let held = "while held 1000 ms at 5,5:\nscene 3 since 2 · settled\n+ w1 menu\nafter the lift:\nok · scene 4 · settled";
+        assert_eq!(
+            act_lines(1, held).as_deref(),
+            Some("step 2: while held 1000 ms at 5,5:\nscene 3 since 2 · settled\n+ w1 menu")
+        );
+        assert_eq!(
+            act_lines(0, "note: swipe again\nok · scene 4 · settled").as_deref(),
+            Some("step 1: note: swipe again")
+        );
+        assert_eq!(act_lines(0, "ok · scene 4 · settled"), None);
+    }
+
+    #[test]
+    fn a_failed_step_keeps_what_the_steps_before_it_said() {
+        let fail = Fail::new("ref_gone", "w1 is gone");
+        let said = ["step 1: while held".to_owned()];
+        assert_eq!(
+            step_fail(1, 3, &fail, &said),
+            Fail::new("ref_gone", "step 2 of 3: w1 is gone\nstep 1: while held")
+        );
+        assert_eq!(step_fail(0, 3, &fail, &[]).text, "step 1 of 3: w1 is gone");
     }
 
     #[test]

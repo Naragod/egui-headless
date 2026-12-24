@@ -16,11 +16,13 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router
 use crate::apps::Apps;
 use crate::args::*;
 use crate::outcome::{
-    Fail, fail_result, key_stop, reply_fail, reply_result, text_result, with_lines_ahead,
+    Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail, text_result,
+    with_lines_ahead,
 };
 
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
-once to learn refs like w3f9ak2, then act by ref. Each act returns a diff since your last read: + new, - gone, \
+once to learn refs like w3f9ak2, then act by ref. For a phone or tablet give app_start its surface, then \
+ui_tap, not ui_click. Each act returns a diff since your last read: + new, - gone, \
 ~ changed, ! new flag. A diff longer than the whole scene comes back as a summary; read ui_scene for its rows.
 Shared arguments: app (default the last started); ref from a read, or x and y in points; region: [x, y, \
 width, height] in points; root: a ref, read it and what it holds; observe: diff (default), none, or scene; max_ms, the wait (default 1500, at most 60000).
@@ -39,9 +41,16 @@ fn text_or_fail(result: Result<String, Fail>) -> CallToolResult {
     result.map(text_result).unwrap_or_else(fail_result)
 }
 
-fn step_fail(index: usize, total: usize, fail: Fail) -> CallToolResult {
-    let text = format!("step {} of {total}: {}", index + 1, fail.text);
-    fail_result(Fail::new(&fail.kind, text))
+/// What a step before a batch's last adds to the reply: where a key moved focus, and what a
+/// finger or a drag showed on its way.
+fn step_said(index: usize, request: &Request, reply: &str) -> Option<String> {
+    match request {
+        Request::PressKey { .. } => Some(key_stop(index, reply)),
+        Request::Hold { .. } | Request::Swipe { .. } | Request::Drag { .. } => {
+            act_lines(index, reply)
+        }
+        _ => None,
+    }
 }
 
 impl Server {
@@ -73,25 +82,27 @@ impl Server {
         }
     }
 
-    /// Sends requests in order and stops at the first failure, naming its step. Each key step
-    /// before the last says where focus went, ahead of the last step's reply.
+    /// Sends requests in order and stops at the first failure, naming its step. What the steps
+    /// before it said goes ahead of the last step's reply, or after a failure's words.
     async fn send_batch(&self, app: Option<String>, requests: Vec<Request>) -> CallToolResult {
         let total = requests.len();
         let mut last = None;
-        let mut stops = Vec::new();
+        let mut said = Vec::new();
         for (i, request) in requests.iter().enumerate() {
             let sent = self.apps.call(app.as_deref(), request).await;
             let reply = match sent {
                 Ok(reply) if reply.ok => reply,
-                Ok(reply) => return step_fail(i, total, reply_fail(&reply)),
-                Err(fail) => return step_fail(i, total, fail),
+                Ok(reply) => {
+                    return fail_result(step_fail(i, total, &reply_fail(&reply), &said));
+                }
+                Err(fail) => return fail_result(step_fail(i, total, &fail, &said)),
             };
-            if i + 1 < total && matches!(request, Request::PressKey { .. }) {
-                stops.push(key_stop(i, &reply.text));
+            if i + 1 < total {
+                said.extend(step_said(i, request, &reply.text));
             }
             last = Some(reply);
         }
-        last.map(|reply| reply_result(with_lines_ahead(reply, &stops)))
+        last.map(|reply| reply_result(with_lines_ahead(reply, &said)))
             .unwrap_or_else(|| text_result("no steps"))
     }
 }
@@ -168,7 +179,7 @@ impl Server {
     }
 
     #[tool(
-        description = "A picture, about 1,300 tokens at 1280x780; a region costs less. Only for color, icons, chart shapes, or a final proof. Example: {\"region\": [0, 0, 300, 200]}"
+        description = "A picture; a region costs less. For color, icons, chart shapes, or a final proof. Example: {\"region\": [0, 0, 300, 200]}"
     )]
     async fn ui_screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
@@ -178,6 +189,30 @@ impl Server {
         description = "Click a ref or a point; refused when disabled, out of view, or covered. Example: {\"ref\": \"w3f9ak2\"}"
     )]
     async fn ui_click(&self, Parameters(a): Parameters<ClickArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(description = "Tap with a finger. Example: {\"ref\": \"w3f9ak2\"}")]
+    async fn ui_tap(&self, Parameters(a): Parameters<TapArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(
+        description = "Hold a finger still: a long press, a tooltip, a pressed color. Example: {\"ref\": \"w3f9ak2\", \"ms\": 300, \"path\": \"/tmp/held.png\"}"
+    )]
+    async fn ui_hold(&self, Parameters(a): Parameters<HoldArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(
+        description = "Swipe a finger; negative dy goes down a list. Example: {\"from\": \"w3f9ak2\", \"dy\": -300}"
+    )]
+    async fn ui_swipe(&self, Parameters(a): Parameters<SwipeArgs>) -> CallToolResult {
+        self.send(a.pick.app.clone(), a.request()).await
+    }
+
+    #[tool(description = "Pinch; above 1 spreads. Example: {\"ref\": \"w3f9ak2\", \"scale\": 2}")]
+    async fn ui_pinch(&self, Parameters(a): Parameters<PinchArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
     }
 
@@ -196,7 +231,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Click a field, then type after its words. Example: {\"ref\": \"w3f9ak2\", \"text\": \"Buy milk\"}"
+        description = "Focus a field, then type after its words. Example: {\"ref\": \"w3f9ak2\", \"text\": \"Buy milk\"}"
     )]
     async fn ui_type_text(&self, Parameters(a): Parameters<TypeTextArgs>) -> CallToolResult {
         self.send(a.pick.app.clone(), a.request()).await
