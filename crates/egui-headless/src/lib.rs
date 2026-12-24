@@ -21,6 +21,8 @@ mod runner;
 #[cfg(feature = "runner")]
 pub mod scene;
 #[cfg(feature = "runner")]
+mod sent;
+#[cfg(feature = "runner")]
 mod server;
 #[cfg(feature = "runner")]
 mod surface;

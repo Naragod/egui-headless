@@ -11,6 +11,7 @@ use crate::protocol::{
     DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Surface, Target,
 };
 use crate::scene::{self, Filter, Header, Scene, Widget};
+use crate::sent::{self, Outcome, Sent};
 use crate::server::{Msg, Shared};
 use crate::surface::{self, Pointer};
 use base64::Engine as _;
@@ -97,6 +98,19 @@ pub(crate) struct Runner<A> {
     system_theme: Option<egui::Theme>,
     /// What the run tests, when it named one.
     surface: Option<Surface>,
+    /// What the frames since the last request came in showed.
+    turn: Turn,
+}
+
+/// What one request's frames showed, for its reply.
+#[derive(Default)]
+struct Turn {
+    /// A frame's rows read unlike those of the frame before it.
+    changed: bool,
+    /// The app copied something, opened a link, or sent its window a command.
+    outside: bool,
+    /// The egui id of the last widget that took a click.
+    clicked: Option<egui::Id>,
 }
 
 /// A widget a frame showed: its ref and words.
@@ -169,6 +183,7 @@ impl<A: eframe::App> Runner<A> {
             frame_ms: 0.0,
             system_theme: options.system_theme,
             surface: options.surface,
+            turn: Turn::default(),
         })
     }
 
@@ -205,10 +220,57 @@ impl<A: eframe::App> Runner<A> {
     /// goes back, so the next diff still runs from the last scene the agent saw.
     fn answer(&mut self, id: u64, request: Request, reply: &Sender<Reply>) {
         self.handovers.clear();
-        let answer = self.handle(id, request).unwrap_or_else(|refused| refused);
+        self.turn = Turn::default();
+        let sent = sent::act(&request);
+        let answer = self
+            .handle(id, request)
+            .map(|reply| match &sent {
+                Some(sent) => self.told(reply, sent),
+                None => reply,
+            })
+            .unwrap_or_else(|refused| refused);
         if reply.send(answer).is_err() {
             self.take_back();
         }
+    }
+
+    /// The reply to an act, saying so when nothing came of it.
+    fn told(&self, reply: Reply, sent: &Sent) -> Reply {
+        let settled = reply.data.as_ref().is_none_or(|d| d["settled"] != false);
+        let came = Outcome {
+            changed: self.turn.changed,
+            outside: self.turn.outside,
+            settled,
+        };
+        let text = sent::told(&reply.text, sent, &self.sent_where(sent), &came);
+        Reply { text, ..reply }
+    }
+
+    /// Where an act went, in words: the widget its ref names, or its point, with the control
+    /// egui handed a click there, or with no field to take typed text.
+    fn sent_where(&self, sent: &Sent) -> String {
+        let named = |w: &Widget| format!("{} {} \"{}\"", w.r#ref, w.role, w.name);
+        let [x, y] = match &sent.target {
+            None => return String::new(),
+            Some(Target::Ref(r)) => {
+                let widget = self.latest.widget(r).map_or_else(|| r.clone(), named);
+                return format!(" to {widget}");
+            }
+            Some(Target::Point(at)) => *at,
+        };
+        let took = match (sent.act, self.turn.clicked) {
+            ("click" | "tap", None) => ", and no control took it".to_owned(),
+            ("click" | "tap", Some(id)) => {
+                let widget = self.latest.widgets.iter().find(|w| w.id == id.value());
+                let widget = widget.map_or_else(|| "a control with no row".to_owned(), named);
+                format!(", and {widget} took it")
+            }
+            ("text", _) if self.ctx.memory(|m| m.focused()).is_none() => {
+                ", and no field has focus".to_owned()
+            }
+            _ => String::new(),
+        };
+        format!(" at {x},{y}{took}")
     }
 
     /// The reply to a request, or the reply that refused it.
@@ -495,7 +557,11 @@ impl<A: eframe::App> Runner<A> {
         let mut out = self.run_app(raw);
         self.renderer.handle_delta(&mut out.textures_delta);
         self.keep_platform_output(&mut out);
-        self.latest = self.capture(&mut out);
+        let scene = self.capture(&mut out);
+        self.turn.changed = self.turn.changed || scene::rows_differ(&self.latest, &scene);
+        let clicked = self.ctx.interaction_snapshot(|s| s.clicked);
+        self.turn.clicked = clicked.or(self.turn.clicked);
+        self.latest = scene;
         self.note_seen();
         self.last_output = out;
     }
@@ -590,6 +656,10 @@ impl<A: eframe::App> Runner<A> {
     /// journal and the next header, never to the host.
     fn keep_platform_output(&mut self, out: &mut egui::FullOutput) {
         let mut journal = journal::lock(&self.shared.journal);
+        let to_host =
+            |c: &egui::OutputCommand| !matches!(c, egui::OutputCommand::TextSelectionSettled(_));
+        self.turn.outside |= out.platform_output.commands.iter().any(to_host)
+            || out.viewport_output.values().any(|v| !v.commands.is_empty());
         for command in &out.platform_output.commands {
             match command {
                 egui::OutputCommand::CopyText(text) => {
