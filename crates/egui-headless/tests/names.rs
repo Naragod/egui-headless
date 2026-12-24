@@ -198,6 +198,10 @@ fn typed_text_goes_to_a_field_by_its_hint_or_a_number_by_its_words() {
         common::find(&c.table(), "textinput", "Add a note").value,
         "Milk"
     );
+    c.ok(typed("Amount", "7"));
+    c.ok(click("Tipped"));
+    let amount = c.ok(json!({ "op": "find", "text": "Amount" })).text;
+    assert!(amount.contains('7'), "{amount}");
     let why = refused(&mut c, typed("Tipped", "Milk"));
     assert!(
         why.contains("no field is named \"Tipped\". Closest: w"),
@@ -281,12 +285,13 @@ fn a_wait_for_words_to_go_says_what_it_could_not_see() {
 }
 
 #[test]
-fn words_an_act_took_away_before_any_read_are_not_called_misspelt() {
+fn words_that_came_and_went_between_reads_are_not_called_misspelt() {
     let (_app, mut c) = mac();
-    c.ok(click("Drop row"));
-    c.ok(with(gone("Buy milk"), json!({ "max_ms": 3000 })));
-    let again = c.ok(gone("Buy milk")).text;
-    assert!(!again.contains("spelling"), "{again}");
+    c.table();
+    let toast = c.ok(with(click("Toast"), json!({ "max_ms": 3000 }))).text;
+    assert!(toast.contains("\"Saved it\""), "{toast}");
+    let reply = c.ok(gone("Saved it")).text;
+    assert!(!reply.contains("spelling"), "{reply}");
 }
 
 #[test]

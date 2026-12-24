@@ -94,7 +94,7 @@ impl Names {
         // Ten rows with room for a few, so the last are never laid out.
         egui::ScrollArea::vertical()
             .id_salt("lazy")
-            .max_height(100.0)
+            .max_height(130.0)
             .show_rows(ui, 18.0, 10, |ui, rows| {
                 for i in rows {
                     ui.label(format!("Item {i}"));
