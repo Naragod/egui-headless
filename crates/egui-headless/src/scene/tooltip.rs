@@ -2,7 +2,8 @@
 //! from what it is shown for.
 
 use super::refs::TALL;
-use super::write::{place, shown_words, words};
+use super::words::words;
+use super::write::{place, shown_words};
 use super::{Scene, TextRun, Widget};
 use egui::{LayerId, Order, Pos2, Rect};
 

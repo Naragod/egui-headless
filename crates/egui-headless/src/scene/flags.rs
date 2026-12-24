@@ -1,12 +1,12 @@
 //! Layout faults computed in code, each with a severity, so a reader can skip notes.
 
-use super::align;
 use super::grid::Grid;
-use super::model::viewport_of;
-use super::tooltip;
-use super::write::{place, words};
+use super::viewports::viewport_of;
+use super::words::words;
+use super::write::place;
 use super::{
-    Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Tooltip, Widget,
+    Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Tooltip, Widget, align,
+    tooltip,
 };
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect};

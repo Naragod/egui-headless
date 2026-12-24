@@ -5,7 +5,7 @@
 use super::flags::{Kind, flag, refs_of, visible_texts};
 use super::grid::Grid;
 use super::refs::{ROW_BAND, is_plain_text};
-use super::write::words;
+use super::words::words;
 use super::{Flag, Scene, TextRun, Widget};
 use crate::protocol::Severity;
 use ahash::AHashMap as HashMap;
