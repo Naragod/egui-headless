@@ -203,7 +203,7 @@ fn picture_facts(mut reply: Reply, settled: bool, after_scene: u64) -> Reply {
 
 /// The picture laid over the app's clear colour, as a window shows it. The renderer clears
 /// to transparent and writes premultiplied colour.
-pub(super) fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
+fn over(mut image: image::RgbaImage, clear: [f32; 4]) -> image::RgbaImage {
     for px in image.pixels_mut() {
         let rest = 1.0 - f32::from(px[3]) / 255.0;
         for (c, base) in px.0.iter_mut().zip(clear) {

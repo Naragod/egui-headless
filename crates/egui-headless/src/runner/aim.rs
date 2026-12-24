@@ -236,7 +236,7 @@ pub(super) fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2, with: Pointer) ->
 }
 
 /// Ref `r` lies under another layer at every point tried: a window or a popup.
-pub(super) fn covered(id: u64, r: &str, w: &Widget, top: LayerId, now: &Scene) -> Reply {
+fn covered(id: u64, r: &str, w: &Widget, top: LayerId, now: &Scene) -> Reply {
     let over = now
         .widgets
         .iter()

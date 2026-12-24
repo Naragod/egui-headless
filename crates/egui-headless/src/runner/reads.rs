@@ -116,7 +116,7 @@ impl<A: eframe::App> Runner<A> {
 
     /// What this read knows that the frame alone cannot tell. Copied text and an opened link
     /// show until a whole read takes them.
-    pub(super) fn header(&self, settled: bool, s: &Scene) -> Header {
+    fn header(&self, settled: bool, s: &Scene) -> Header {
         Header {
             number: self.reads,
             settled,
@@ -173,7 +173,7 @@ fn gone_between(seen: &HashMap<u64, Seen>, now: &Scene, last: &Scene) -> Vec<Str
 
 /// Where a widget sits and what it is, as one number. Two frames of a label whose words
 /// change share it.
-pub(super) fn place(w: &Widget) -> u64 {
+fn place(w: &Widget) -> u64 {
     let r = w.rect;
     let mut h = ahash::AHasher::default();
     w.role.hash(&mut h);
