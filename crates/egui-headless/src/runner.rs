@@ -19,6 +19,7 @@ use egui::{LayerId, Order, Pos2, Rect};
 use egui_kittest::TestRenderer as _;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -265,9 +266,7 @@ impl<A: eframe::App> Runner<A> {
     /// The reply with a note for each ref the request named that no reply had printed.
     fn introduced(&self, reply: Reply) -> Reply {
         let notes = self.turn.strangers.iter().filter_map(|(_, n)| n.as_ref());
-        notes
-            .rev()
-            .fold(reply, |reply, note| with_note(reply, note))
+        with_notes(reply, notes.rev())
     }
 
     /// The refs a reply prints, less the strangers it refused: a refusal repeats the agent's
@@ -394,9 +393,7 @@ impl<A: eframe::App> Runner<A> {
                 let at = self.locate_click(id, &target)?;
                 let (lift, slow) = self.tap(at);
                 let reply = self.act(id, vec![lift], observe, max_ms);
-                Ok(slow
-                    .iter()
-                    .fold(reply, |reply, note| with_note(reply, note)))
+                Ok(with_notes(reply, &slow))
             }
             Request::Hold {
                 target,
@@ -417,10 +414,7 @@ impl<A: eframe::App> Runner<A> {
                 observe,
                 max_ms,
             } => {
-                let at = match &target {
-                    Target::Ref(r) => self.aim(id, r, Aim::Hover)?,
-                    Target::Point(point) => self.point(id, *point)?,
-                };
+                let at = self.locate_for(id, &target, Aim::Hover)?;
                 let reply = self.act(id, input::hover(at), observe, max_ms);
                 Ok(with_tail(reply, &scene::hover_lines(&self.latest)))
             }
@@ -430,31 +424,7 @@ impl<A: eframe::App> Runner<A> {
                 text,
                 observe,
                 max_ms,
-            } => {
-                let at = self.locate(id, &target)?;
-                let field = self.field_named(&target);
-                let (press, slow) = match self.pointing() {
-                    Pointer::Mouse => {
-                        let primary = egui::PointerButton::Primary;
-                        let click = input::click(at, primary, egui::Modifiers::NONE);
-                        (FrameInput::events(click), None)
-                    }
-                    Pointer::Finger => self.tap(at),
-                };
-                let typed = input::text_at_end(text, self.mac());
-                let reply = self.act(id, vec![press, typed], observe, max_ms);
-                let noted = |reply| {
-                    slow.iter()
-                        .fold(reply, |reply, note| with_note(reply, note))
-                };
-                match field.filter(|(_, w)| !self.has_focus(w)) {
-                    None => Ok(noted(reply)),
-                    Some((r, w)) => {
-                        self.take_back();
-                        Err(noted(no_focus(id, &r, &w, at, self.pointing())))
-                    }
-                }
-            }
+            } => self.type_text(id, &target, text, observe, max_ms),
             Request::PressKey {
                 key,
                 modifiers,
@@ -508,34 +478,13 @@ impl<A: eframe::App> Runner<A> {
                 scale,
                 observe,
                 max_ms,
-            } => {
-                let center = self.locate(id, &target)?;
-                let on = match &target {
-                    Target::Ref(r) => self.resolve(id, r)?.shown,
-                    Target::Point(_) => self.window(),
-                };
-                let reach = finger::pinch_reach(center, on, self.window(), scale)
-                    .map_err(|e| bad_request(id, e))?;
-                self.land(finger::pinch_at(center, reach.0)[0]);
-                Ok(self.act(id, finger::pinch(center, reach), observe, max_ms))
-            }
+            } => self.pinch(id, &target, scale, observe, max_ms),
             Request::DropFiles {
                 paths,
                 at,
                 observe,
                 max_ms,
-            } => {
-                let at = match at {
-                    Some(point) => self.point(id, point)?,
-                    None => self.window().center(),
-                };
-                let paths = input::absolute_files(&paths).map_err(|e| bad_request(id, e))?;
-                let mut frames = input::drop_files(paths, at);
-                if !self.pointers().contains(&Pointer::Mouse) {
-                    frames.push(FrameInput::events(vec![egui::Event::PointerGone]));
-                }
-                Ok(self.act(id, frames, observe, max_ms))
-            }
+            } => self.drop_files(id, &paths, at, observe, max_ms),
             Request::SetClipboard { text } => Ok(self.set_clipboard(id, text)),
             Request::Resize {
                 width,
@@ -739,7 +688,7 @@ impl<A: eframe::App> Runner<A> {
     /// Copied text, opened links, the cursor, and window commands stay inside: they go to the
     /// journal and the next header, never to the host.
     fn keep_platform_output(&mut self, out: &mut egui::FullOutput) {
-        let mut journal = journal::lock(&self.shared.journal);
+        let mut journal = lock(&self.shared.journal);
         let to_host =
             |c: &egui::OutputCommand| !matches!(c, egui::OutputCommand::TextSelectionSettled(_));
         self.turn.outside |= out.platform_output.commands.iter().any(to_host)
@@ -871,8 +820,9 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
-    /// Puts a finger down at `at`, no sooner after a click than a hand could. A mouse left on the screen goes first, in a frame of its own,
-    /// or egui reads the landing as a move from the mouse's place and drags by that much.
+    /// Puts a finger down at `at`, no sooner after a click than a hand could. A mouse left on
+    /// the screen goes first, in a frame of its own, or egui reads the landing as a move from
+    /// the mouse's place and drags by that much.
     fn land(&mut self, at: Pos2) {
         let since = self.ctx.input(|i| i.pointer.time_since_last_click());
         if since < HAND_GAP {
@@ -971,15 +921,13 @@ impl<A: eframe::App> Runner<A> {
     /// A read the agent gets whole: the next diff runs from it, and it takes the seen list and
     /// the header notes. Returns the scene the last diff ran from, and this one.
     fn hand_over(&mut self, settled: bool) -> (&Scene, Scene) {
-        let s = self.numbered(settled);
-        self.handovers.push(Handover {
-            before: std::mem::replace(&mut self.last_read, s.clone()),
-            seen: std::mem::take(&mut self.seen_since_read),
-            copied: self.copied.take(),
-            opened_link: self.opened_link.take(),
-        });
+        let s = self.rebase(settled);
         let taken = self.handovers.len() - 1;
-        (&self.handovers[taken].before, s)
+        let handover = &mut self.handovers[taken];
+        handover.seen = std::mem::take(&mut self.seen_since_read);
+        handover.copied = self.copied.take();
+        handover.opened_link = self.opened_link.take();
+        (&handover.before, s)
     }
 
     /// A read of part of the screen: the next diff runs from it, so it covers only what changes
@@ -1020,7 +968,7 @@ impl<A: eframe::App> Runner<A> {
             copied: self.copied.clone(),
             opened_link: self.opened_link.clone(),
             frame_ms: self.frame_ms,
-            seen_since_last: self.gone_since_read(s),
+            seen_since_last: gone_between(&self.seen_since_read, s, &self.last_read),
             zoom: Some(self.ctx.zoom_factor()).filter(|z| *z != 1.0),
             surface: self.surface.map(Surface::name),
         }
@@ -1033,10 +981,6 @@ impl<A: eframe::App> Runner<A> {
         for w in &s.widgets {
             self.known_refs.insert(w.r#ref.clone(), w.clone());
         }
-    }
-
-    fn gone_since_read(&self, now: &Scene) -> Vec<String> {
-        gone_between(&self.seen_since_read, now, &self.last_read)
     }
 
     /// Settles and replies with the scene. Whole or in part, the next diff runs from it.
@@ -1110,11 +1054,7 @@ impl<A: eframe::App> Runner<A> {
         let mut lines = Vec::with_capacity(targets.len());
         for (i, target) in targets.iter().enumerate() {
             let head = format!("{} {}", i + 1, target_words(target));
-            let at = match target {
-                Target::Ref(r) => self.aim(id, r, Aim::Hover),
-                Target::Point(point) => self.point(id, *point),
-            };
-            let at = match at {
+            let at = match self.locate_for(id, target, Aim::Hover) {
                 Ok(at) => at,
                 Err(refused) => {
                     lines.push(format!("{head}: {}", refusal(&refused)));
@@ -1142,6 +1082,78 @@ impl<A: eframe::App> Runner<A> {
             lines.join("\n")
         );
         read_reply(id, text, &s)
+    }
+
+    /// Presses the field with what the run points with, then types after what it holds. A
+    /// field that took no focus is refused, and the read goes back.
+    fn type_text(
+        &mut self,
+        id: u64,
+        target: &Target,
+        text: String,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
+        let at = self.locate(id, target)?;
+        let field = self.field_named(target);
+        let (press, slow) = match self.pointing() {
+            Pointer::Mouse => {
+                let primary = egui::PointerButton::Primary;
+                let click = input::click(at, primary, egui::Modifiers::NONE);
+                (FrameInput::events(click), None)
+            }
+            Pointer::Finger => self.tap(at),
+        };
+        let typed = input::text_at_end(text, self.mac());
+        let reply = self.act(id, vec![press, typed], observe, max_ms);
+        if let Some((r, w)) = field.filter(|(_, w)| !self.has_focus(w)) {
+            self.take_back();
+            let refused = no_focus(id, &r, &w, at, self.pointing());
+            return Err(with_notes(refused, &slow));
+        }
+        Ok(with_notes(reply, &slow))
+    }
+
+    /// Two fingers around the target's middle, as far apart as the box under them allows.
+    fn pinch(
+        &mut self,
+        id: u64,
+        target: &Target,
+        scale: f32,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
+        let center = self.locate(id, target)?;
+        let on = match target {
+            Target::Ref(r) => self.resolve(id, r)?.shown,
+            Target::Point(_) => self.window(),
+        };
+        let reach = finger::pinch_reach(center, on, self.window(), scale)
+            .map_err(|e| bad_request(id, e))?;
+        self.land(finger::pinch_at(center, reach.0)[0]);
+        Ok(self.act(id, finger::pinch(center, reach), observe, max_ms))
+    }
+
+    /// Drops files at a point, or on the window's middle. A run with no mouse keeps no pointer
+    /// where they fell.
+    fn drop_files(
+        &mut self,
+        id: u64,
+        paths: &[String],
+        at: Option<[f32; 2]>,
+        observe: Observe,
+        max_ms: u64,
+    ) -> Result<Reply, Reply> {
+        let at = match at {
+            Some(point) => self.point(id, point)?,
+            None => self.window().center(),
+        };
+        let paths = input::absolute_files(paths).map_err(|e| bad_request(id, e))?;
+        let mut frames = input::drop_files(paths, at);
+        if !self.pointers().contains(&Pointer::Mouse) {
+            frames.push(FrameInput::events(vec![egui::Event::PointerGone]));
+        }
+        Ok(self.act(id, frames, observe, max_ms))
     }
 
     /// Holds a finger still at `at` for `ms`: what changed by then, the picture `path` asks
@@ -1223,27 +1235,35 @@ impl<A: eframe::App> Runner<A> {
         let stops = in_order(stops);
         let mut legs = input::drag_legs(from, to, &stops);
         let last = legs.pop().unwrap_or_default();
-        let mut parts = String::new();
-        for (leg, stop) in legs.into_iter().zip(&stops) {
-            let at = from.lerp(to, *stop);
-            parts += &format!(
-                "at {:.0}% of the drag, pointer at {:.0},{:.0}, button down:\n{}",
-                stop * 100.0,
-                at.x,
-                at.y,
-                self.changed_after(leg, max_ms)
-            );
-        }
+        let parts = self.play_stops(legs, &stops, max_ms, |stop| {
+            let at = from.lerp(to, stop);
+            let done = stop * 100.0;
+            format!(
+                "at {done:.0}% of the drag, pointer at {:.0},{:.0}, button down:",
+                at.x, at.y
+            )
+        });
         with_stops(self.act(id, last, observe, max_ms), &parts)
     }
 
-    /// Plays one leg of a drag or swipe, settles, and says what changed since the last read.
-    fn changed_after(&mut self, leg: Vec<FrameInput>, max_ms: u64) -> String {
-        self.queue.extend(leg);
-        self.play();
-        let settled = self.settle(max_ms);
-        let (before, s) = self.hand_over(settled);
-        scene::diff(before, &s)
+    /// Plays a drag or swipe leg by leg, settles at each stop, and says what changed by it
+    /// under the `label` that names the stop.
+    fn play_stops(
+        &mut self,
+        legs: Vec<Vec<FrameInput>>,
+        stops: &[f32],
+        max_ms: u64,
+        label: impl Fn(f32) -> String,
+    ) -> String {
+        let mut parts = String::new();
+        for (leg, stop) in legs.into_iter().zip(stops) {
+            self.queue.extend(leg);
+            self.play();
+            let settled = self.settle(max_ms);
+            let (before, s) = self.hand_over(settled);
+            let _ = write!(parts, "{}\n{}", label(*stop), scene::diff(before, &s));
+        }
+        parts
     }
 
     /// Swipes a finger from one point to another. It lifts while it moves, so a list coasts,
@@ -1263,17 +1283,14 @@ impl<A: eframe::App> Runner<A> {
         let mut legs = finger::swipe_legs(from, to, &stops);
         let last = legs.pop().unwrap_or_default();
         self.land(from);
-        let mut parts = String::new();
-        for (leg, stop) in legs.into_iter().zip(&stops) {
-            let at = from.lerp(to, *stop);
-            parts += &format!(
-                "at {:.0}% of the swipe, finger down at {:.0},{:.0}:\n{}",
-                stop * 100.0,
-                at.x,
-                at.y,
-                self.changed_after(leg, max_ms)
-            );
-        }
+        let parts = self.play_stops(legs, &stops, max_ms, |stop| {
+            let at = from.lerp(to, stop);
+            let done = stop * 100.0;
+            format!(
+                "at {done:.0}% of the swipe, finger down at {:.0},{:.0}:",
+                at.x, at.y
+            )
+        });
         self.queue.extend(last);
         self.play();
         if rest {
@@ -1288,7 +1305,7 @@ impl<A: eframe::App> Runner<A> {
             first_touch.then_some(FIRST_TOUCH),
             stalled.then_some(NO_SPEED),
         ];
-        notes.into_iter().flatten().fold(reply, with_note)
+        with_notes(reply, notes.into_iter().flatten())
     }
 
     /// Whether egui reads the pointer as moving, on the last frame.
@@ -1875,8 +1892,8 @@ fn disabled(id: u64, r: &str, w: &Widget) -> Reply {
     )
 }
 
-/// A click or tap on text field `r` at `at` left it without focus, so typing went nowhere: say what
-/// shows of it, or that it takes no input.
+/// A click or tap on text field `r` at `at` left it without focus, so typing went nowhere: say
+/// what shows of it, or that it takes no input.
 fn no_focus(id: u64, r: &str, w: &Widget, at: Pos2, with: Pointer) -> Reply {
     let press = match with {
         Pointer::Mouse => "click",
@@ -1973,10 +1990,9 @@ fn ref_gone(id: u64, r: &str, was: &Widget, here: Option<&Widget>, now: &Scene) 
     let names = here.map_or("nothing".to_owned(), |w| {
         format!("{} \"{}\"", w.role, w.name)
     });
-    let listed = if same.is_empty() {
-        "none".to_owned()
-    } else {
-        same.join(", ")
+    let listed = match same.is_empty() {
+        true => "none".to_owned(),
+        false => same.join(", "),
     };
     let text = format!(
         "{r} was {} \"{}\" and now names {names}. Refs with the same words: {listed}. Read the scene again.",
@@ -1992,6 +2008,13 @@ fn ref_gone(id: u64, r: &str, was: &Widget, here: Option<&Widget>, now: &Scene) 
 fn with_note(mut reply: Reply, note: &str) -> Reply {
     reply.text = format!("{note}\n{}", reply.text);
     reply
+}
+
+/// A reply with each note on a line before its text, the last one first.
+fn with_notes(reply: Reply, notes: impl IntoIterator<Item = impl AsRef<str>>) -> Reply {
+    notes
+        .into_iter()
+        .fold(reply, |reply, note| with_note(reply, note.as_ref()))
 }
 
 /// A reply with lines after its text.
@@ -2050,9 +2073,15 @@ fn near_long_press(held: Duration, long: f64) -> Option<String> {
 }
 
 /// A reply with the data of `other` beside its own.
-fn with_data_of(mut reply: Reply, other: Option<Reply>) -> Reply {
-    if let (Some(serde_json::Value::Object(data)), Some(serde_json::Value::Object(more))) =
-        (&mut reply.data, other.and_then(|o| o.data))
+fn with_data_of(reply: Reply, other: Option<Reply>) -> Reply {
+    let more = other.and_then(|o| o.data).unwrap_or_default();
+    with_data(reply, more)
+}
+
+/// A reply with the fields of `more` beside its own data.
+fn with_data(mut reply: Reply, more: serde_json::Value) -> Reply {
+    if let (Some(serde_json::Value::Object(data)), serde_json::Value::Object(more)) =
+        (&mut reply.data, more)
     {
         data.extend(more);
     }
@@ -2061,11 +2090,9 @@ fn with_data_of(mut reply: Reply, other: Option<Reply>) -> Reply {
 
 /// An action's reply with a command's result before its text and inside its data.
 fn with_result(mut reply: Reply, result: serde_json::Value) -> Reply {
-    reply.text = format!("{}\n{}", json!({ "result": result }), reply.text);
-    if let Some(serde_json::Value::Object(data)) = &mut reply.data {
-        data.insert("result".into(), result);
-    }
-    reply
+    let result = json!({ "result": result });
+    reply.text = format!("{result}\n{}", reply.text);
+    with_data(reply, result)
 }
 
 /// Whether a frame sends window commands the frame before it did not. An app may send its
@@ -2086,10 +2113,9 @@ fn journal_viewport_commands(
 ) {
     for (id, viewport) in viewports {
         for command in &viewport.commands {
-            let text = if *id == egui::ViewportId::ROOT {
-                format!("{command:?}")
-            } else {
-                format!("{id:?} {command:?}")
+            let text = match *id == egui::ViewportId::ROOT {
+                true => format!("{command:?}"),
+                false => format!("{id:?} {command:?}"),
             };
             journal.push("viewport", text);
         }
@@ -2186,13 +2212,13 @@ fn inline_png(id: u64, image: &image::RgbaImage) -> Result<Reply, Reply> {
 
 /// Says in a picture's reply whether the screen had settled and which read it follows.
 fn picture_facts(mut reply: Reply, settled: bool, after_scene: u64) -> Reply {
-    let state = if settled { "settled" } else { "moving" };
+    let state = match settled {
+        true => "settled",
+        false => "moving",
+    };
     reply.text = format!("{} · {state} · after scene {after_scene}", reply.text);
-    if let Some(serde_json::Value::Object(data)) = &mut reply.data {
-        data.insert("settled".into(), json!(settled));
-        data.insert("after_scene".into(), json!(after_scene));
-    }
-    reply
+    let facts = json!({ "settled": settled, "after_scene": after_scene });
+    with_data(reply, facts)
 }
 
 /// The picture laid over the app's clear colour, as a window shows it. The renderer clears

@@ -64,7 +64,7 @@ pub(crate) fn button(b: ClickButton) -> egui::PointerButton {
 }
 
 /// Press or release of a pointer button at `pos`.
-fn pointer(
+pub(crate) fn pointer(
     pos: Pos2,
     button: egui::PointerButton,
     pressed: bool,
@@ -79,7 +79,7 @@ fn pointer(
 }
 
 /// A key's press and release.
-fn tap(key: Key, modifiers: egui::Modifiers) -> Vec<Event> {
+fn press_and_release(key: Key, modifiers: egui::Modifiers) -> Vec<Event> {
     [true, false]
         .map(|pressed| Event::Key {
             key,
@@ -118,7 +118,7 @@ pub(crate) fn key_events(key: Key, modifiers: egui::Modifiers, clipboard: &str) 
         Some(Shortcut::Copy) => vec![Event::Copy],
         Some(Shortcut::Cut) => vec![Event::Cut],
         Some(Shortcut::Paste) => vec![Event::Paste(clipboard.to_owned())],
-        None => tap(key, modifiers),
+        None => press_and_release(key, modifiers),
     }
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn text_at_end(text: String, mac: bool) -> FrameInput {
         command: true,
         ..Modifiers::default()
     };
-    let end = tap(Key::ArrowDown, modifiers(&command, mac));
+    let end = press_and_release(Key::ArrowDown, modifiers(&command, mac));
     FrameInput::events(end.into_iter().chain([Event::Text(text)]).collect())
 }
 
@@ -329,7 +329,7 @@ mod tests {
             key_events(Key::V, cmd, "Call Sam"),
             vec![Event::Paste("Call Sam".into())]
         );
-        assert_eq!(key_events(Key::A, cmd, "x"), tap(Key::A, cmd));
+        assert_eq!(key_events(Key::A, cmd, "x"), press_and_release(Key::A, cmd));
     }
 
     #[test]
