@@ -442,7 +442,11 @@ fn a_scroll_or_a_drop_on_a_list_lands_whatever_row_takes_its_clicks() {
 fn colour_at_the_image(c: &mut Client, dir: &Path) -> [u8; 4] {
     let path = dir.join("image.png");
     c.ok(json!({ "op": "screenshot", "path": path }));
-    let picture = image::open(&path).expect("a picture").to_rgba8();
+    colour_in(&path)
+}
+
+fn colour_in(picture: &Path) -> [u8; 4] {
+    let picture = image::open(picture).expect("a picture").to_rgba8();
     picture.get_pixel(IMAGE_AT.x as u32, IMAGE_AT.y as u32).0
 }
 
@@ -452,6 +456,26 @@ fn a_picture_shows_an_image_dropped_in_the_frame_that_drew_it() {
     let mut c = app.client();
     c.command("image", json!({ "side": 100 }));
     assert_eq!(colour_at_the_image(&mut c, &app.dir()), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_held_picture_shows_an_image_dropped_in_the_frame_that_drew_it() {
+    let app = App::start_with("probe", &[(SURFACE_ENV, "windows")]);
+    let mut c = app.client();
+    c.command("image", json!({ "side": 100 }));
+    let path = app.dir().join("held.png");
+    c.ok(json!({ "op": "hold", "target": at(600.0, 700.0), "ms": 100, "path": path }));
+    assert_eq!(colour_in(&path), [255, 0, 0, 255]);
+}
+
+#[test]
+fn an_app_that_dropped_an_image_in_its_last_frame_exits_clean() {
+    let mut app = App::start("probe");
+    app.client().command("image", json!({ "side": 100 }));
+    app.close_stdin();
+    let status = app.wait_exit(Duration::from_secs(10));
+    let status = status.expect("the app ended");
+    assert!(status.success(), "{status}: {}", app.stderr());
 }
 
 #[test]
