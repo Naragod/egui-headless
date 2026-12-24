@@ -19,6 +19,8 @@ mod input;
 #[cfg(feature = "runner")]
 mod journal;
 #[cfg(feature = "runner")]
+mod keyboard;
+#[cfg(feature = "runner")]
 mod options;
 #[cfg(feature = "runner")]
 mod runner;
