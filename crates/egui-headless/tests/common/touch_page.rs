@@ -7,6 +7,8 @@ use eframe::egui;
 use serde_json::json;
 
 const ROWS: usize = 400;
+/// Room at the top, so nothing sits under a phone's status bar.
+const TOP: f32 = 30.0;
 
 pub struct TouchPage {
     clicks: usize,
@@ -61,6 +63,7 @@ fn named_box(
 impl TouchPage {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_space(TOP);
             ui.horizontal(|ui| self.buttons(ui));
             ui.horizontal(|ui| {
                 ui.add(

@@ -40,6 +40,23 @@ fn tap(c: &mut Client, words: &str) -> String {
 }
 
 #[test]
+fn the_touch_page_keeps_clear_of_a_phones_bars() {
+    let (_app, mut c) = page("phone");
+    let rows = c.table();
+    for (role, words) in [
+        ("button", "Press"),
+        ("button", "Menu"),
+        ("textinput", "Note"),
+        ("button", "Small box"),
+        ("button", "Chart"),
+    ] {
+        let row = find(&rows, role, words);
+        let inside = row.y >= 27.0 && row.y + row.h <= 732.0;
+        assert!(inside, "{words}: y{} h{}", row.y, row.h);
+    }
+}
+
+#[test]
 fn a_tap_clicks_once_shows_its_press_and_leaves_no_pointer() {
     let (_app, mut c) = page("phone");
     tap(&mut c, "Press");
@@ -311,7 +328,7 @@ fn a_hold_past_its_limits_is_refused() {
     let (_app, mut c) = page("phone");
     for ms in [0, 10_001] {
         c.refused(
-            json!({ "op": "hold", "target": at(10.0, 10.0), "ms": ms }),
+            json!({ "op": "hold", "target": at(10.0, 100.0), "ms": ms }),
             ErrorKind::BadRequest,
         );
     }
