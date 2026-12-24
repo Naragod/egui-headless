@@ -3,7 +3,7 @@
 mod common;
 
 use common::probe::FRAME_MS_ENV;
-use common::{App, Client, Row, at, by_ref, find, has};
+use common::{App, Client, Row, at, by_ref, find, has, with};
 use egui_headless::protocol::{ErrorKind, SURFACE_ENV};
 use serde_json::{Value, json};
 
@@ -195,11 +195,8 @@ fn colour_in(path: &std::path::Path, r: &Row, scale: f32) -> [u8; 4] {
 
 fn hold(c: &mut Client, words: &str, extra: Value) -> String {
     let r = c.ref_of("button", words);
-    let mut request = json!({ "op": "hold", "target": by_ref(&r) });
-    for (name, value) in extra.as_object().expect("fields") {
-        request[name] = value.clone();
-    }
-    c.ok(request).text
+    let request = json!({ "op": "hold", "target": by_ref(&r) });
+    c.ok(with(request, extra)).text
 }
 
 #[test]
@@ -325,11 +322,8 @@ const LIST: (f32, f32) = (300.0, 660.0);
 const CHART: (f32, f32) = (80.0, 600.0);
 
 fn swipe(c: &mut Client, from: (f32, f32), extra: Value) -> String {
-    let mut request = json!({ "op": "swipe", "from": at(from.0, from.1) });
-    for (name, value) in extra.as_object().expect("fields") {
-        request[name] = value.clone();
-    }
-    c.ok(request).text
+    let request = json!({ "op": "swipe", "from": at(from.0, from.1) });
+    c.ok(with(request, extra)).text
 }
 
 /// A swipe up the list that lifts at speed. A machine busy with other tests may run frames so

@@ -3,7 +3,7 @@
 mod common;
 
 use base64::Engine as _;
-use common::{App, Client, at, by_ref, find, has, table};
+use common::{App, Client, Row, at, by_ref, find, has, table};
 use egui_headless::protocol::ErrorKind;
 use serde_json::json;
 use std::time::Duration;
@@ -19,6 +19,18 @@ fn seeded(n: u64) -> (App, Client) {
     let mut c = app.client();
     c.command("seed", json!({ "n": n }));
     (app, c)
+}
+
+/// Types a task and adds it with Enter, reading nothing.
+fn add_task(c: &mut Client, name: &str) {
+    let field = c.ref_of("textinput", "New task");
+    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": name, "observe": "none" }));
+    c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none" }));
+}
+
+/// A point on a window's title bar to drag it by.
+fn grip(window: &Row) -> (f32, f32) {
+    (window.x + 60.0, window.y + 10.0)
 }
 
 /// The Delete button on the row that shows `task`.
@@ -170,9 +182,9 @@ fn a_drag_reads_the_screen_at_each_stop_with_the_button_held() {
     let help = c.ref_of("button", "Help");
     c.click(&help);
     let window = find(&c.table(), "window", "Help").clone();
-    let grip = (window.x + 60.0, window.y + 10.0);
+    let held = grip(&window);
     let reply = c
-        .ok(json!({ "op": "drag", "from": at(grip.0, grip.1), "to": at(grip.0 - 200.0, grip.1), "frames_at": [0.5] }))
+        .ok(json!({ "op": "drag", "from": at(held.0, held.1), "to": at(held.0 - 200.0, held.1), "frames_at": [0.5] }))
         .text;
     let (stop, end) = reply
         .split_once("at the end:")
@@ -180,8 +192,8 @@ fn a_drag_reads_the_screen_at_each_stop_with_the_button_held() {
     assert!(
         stop.starts_with(&format!(
             "at 50% of the drag, pointer at {:.0},{:.0}, button down:",
-            grip.0 - 100.0,
-            grip.1
+            held.0 - 100.0,
+            held.1
         )),
         "{reply}"
     );
@@ -195,8 +207,8 @@ fn a_drag_moves_the_help_window() {
     let help = c.ref_of("button", "Help");
     c.click(&help);
     let window = find(&c.table(), "window", "Help").clone();
-    let grip = (window.x + 60.0, window.y + 10.0);
-    c.ok(json!({ "op": "drag", "from": at(grip.0, grip.1), "to": at(grip.0 - 200.0, grip.1 + 150.0) }));
+    let held = grip(&window);
+    c.ok(json!({ "op": "drag", "from": at(held.0, held.1), "to": at(held.0 - 200.0, held.1 + 150.0) }));
     let moved = find(&c.table(), "window", "Help").clone();
     assert!(
         (moved.x - (window.x - 200.0)).abs() < 3.0 && (moved.y - (window.y + 150.0)).abs() < 3.0,
@@ -335,10 +347,10 @@ fn a_covered_button_is_refused_and_a_half_covered_one_is_clicked_where_it_shows(
     let rows = c.table();
     let details = find(&rows, "button", "Details").clone();
     let window = find(&rows, "window", "Help").clone();
-    let grip = (window.x + 60.0, window.y + 10.0);
+    let held = grip(&window);
     // Lay the window over the whole button, then over its right half alone.
     let over = (details.x - 20.0 - window.x, details.y - 40.0 - window.y);
-    c.ok(json!({ "op": "drag", "from": at(grip.0, grip.1), "to": at(grip.0 + over.0, grip.1 + over.1) }));
+    c.ok(json!({ "op": "drag", "from": at(held.0, held.1), "to": at(held.0 + over.0, held.1 + over.1) }));
     let refused = c.refused(
         json!({ "op": "click", "target": by_ref(&details.r#ref) }),
         ErrorKind::BadRequest,
@@ -349,9 +361,9 @@ fn a_covered_button_is_refused_and_a_half_covered_one_is_clicked_where_it_shows(
         refused.text
     );
     let moved = find(&c.table(), "window", "Help").clone();
-    let grip = (moved.x + 60.0, moved.y + 10.0);
+    let held = grip(&moved);
     let right = details.x + details.w / 2.0 - moved.x;
-    c.ok(json!({ "op": "drag", "from": at(grip.0, grip.1), "to": at(grip.0 + right, grip.1) }));
+    c.ok(json!({ "op": "drag", "from": at(held.0, held.1), "to": at(held.0 + right, held.1) }));
     let details = c.ref_of("button", "Details");
     let diff = c.click(&details).text;
     assert!(diff.contains("Hide details"), "{diff}");
@@ -633,9 +645,7 @@ fn an_old_ref_to_a_disabled_button_gets_the_disabled_refusal() {
 #[test]
 fn changes_reads_what_moved_since_the_last_read_once() {
     let (_app, mut c) = seeded(0);
-    let field = c.ref_of("textinput", "New task");
-    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Pay rent", "observe": "none" }));
-    c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none" }));
+    add_task(&mut c, "Pay rent");
     let changes = json!({ "op": "changes" });
     let first = c.ok(changes.clone()).text;
     assert!(first.contains("1 open"), "{first}");
@@ -646,9 +656,7 @@ fn changes_reads_what_moved_since_the_last_read_once() {
 #[test]
 fn a_quiet_wait_or_resize_leaves_earlier_changes_for_the_next_diff() {
     let (_app, mut c) = seeded(0);
-    let field = c.ref_of("textinput", "New task");
-    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Pay rent", "observe": "none" }));
-    c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none" }));
+    add_task(&mut c, "Pay rent");
     let waited = c.ok(json!({ "op": "wait_for", "text": "Pay rent", "observe": "none" }));
     assert!(waited.text.starts_with("ok · scene"), "{}", waited.text);
     let resize = json!({ "op": "resize", "width": 700, "height": 500, "observe": "none" });
