@@ -438,7 +438,7 @@ The run then fills the insets on every frame, and the header says `app told`. La
 
 What to know before you trust it:
 
-- The sizes come from a Galaxy S22: 27 points on top, 48 below, and a keyboard of 342. On its side, the bars were read and the keyboard was not. A size nobody read says `guessed`, like `bars guessed 24/48` on a tablet or `keyboard guessed from y160`. Another phone or keyboard app has its own.
+- The sizes come from a Galaxy S22: 27 points on top, 48 below, and a keyboard of 342. On its side, the keyboard takes 198. A size nobody read says `guessed`, like `bars guessed 24/48` on a tablet. Another phone or keyboard app has its own.
 - The bottom bar is the one with three buttons. Phones set to swipe for Back have a thinner one.
 - On its side, the phone's header reads `bars top 30, right 48`. The app is also told of 27 points on the left, where the camera sits.
 - An app's own `raw_input_hook` runs last, so insets it sets win.

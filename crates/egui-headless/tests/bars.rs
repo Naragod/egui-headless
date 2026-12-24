@@ -150,7 +150,7 @@ fn a_phone_on_its_side_tells_of_the_camera_and_the_bar_on_the_right() {
     let (_app, mut c) = start("phone", &[(TOLD_ENV, "1"), (SIZE_ENV, "780x360")]);
     assert_eq!(facts(&mut c)["room"], json!([27.0, 30.0, 732.0, 360.0]));
     tap_field(&mut c, "Name");
-    assert_eq!(facts(&mut c)["room"], json!([27.0, 30.0, 732.0, 160.0]));
+    assert_eq!(facts(&mut c)["room"], json!([27.0, 30.0, 732.0, 162.0]));
 }
 
 #[test]

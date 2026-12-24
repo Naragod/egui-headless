@@ -43,19 +43,19 @@ const UPRIGHT: Bars = Bars {
     read: true,
     keyboard_read: true,
 };
-/// The same phone on its side, 780x360. Its keyboard there is a guess.
+/// The same phone on its side, 780x360.
 const SIDEWAYS: Bars = Bars {
     top: 30.0,
     left: 27.0,
     right: 48.0,
     bottom: 0.0,
-    keyboard: 200.0,
+    keyboard: 198.0,
     read: true,
-    keyboard_read: false,
+    keyboard_read: true,
 };
 /// The share of a window's height a keyboard of unknown height takes, upright and sideways.
 const UPRIGHT_SHARE: f32 = 0.44;
-const SIDEWAYS_SHARE: f32 = 0.56;
+const SIDEWAYS_SHARE: f32 = 0.55;
 /// Android's stock bars. No tablet has been read.
 const TABLET_BARS: (f32, f32) = (24.0, 48.0);
 const TABLET_KEYBOARD: f32 = 300.0;
@@ -119,7 +119,11 @@ impl Bars {
     /// What lies over `window`, in the app's points, the one that takes a touch first.
     pub fn covers(&self, window: Rect, zoom: f32, keyboard_up: bool) -> Vec<Cover> {
         let cover = |kind, rect, read| Cover { kind, rect, read };
-        let keyboard = window.with_min_y(window.max.y - self.keyboard / zoom);
+        // It stands between the camera strip and an upright button bar.
+        let keyboard = Rect::from_x_y_ranges(
+            window.min.x + self.left / zoom..=window.max.x - self.right / zoom,
+            window.max.y - self.keyboard / zoom..=window.max.y,
+        );
         let status = window.with_max_y(window.min.y + self.top / zoom);
         let buttons = match self.right > 0.0 {
             true => window.with_min_x(window.max.x - self.right / zoom),
@@ -187,7 +191,7 @@ mod tests {
         assert_eq!(b.words(1.0), "bars top 30, right 48");
         let status = (CoverKind::StatusBar, boxed(0.0, 0.0, 780.0, 30.0), true);
         let buttons = (CoverKind::ButtonBar, boxed(732.0, 0.0, 780.0, 360.0), true);
-        let keyboard = (CoverKind::Keyboard, boxed(0.0, 160.0, 780.0, 360.0), false);
+        let keyboard = (CoverKind::Keyboard, boxed(27.0, 162.0, 732.0, 360.0), true);
         let size = vec2(780.0, 360.0);
         assert_eq!(covers(&b, size, 1.0, true), [keyboard, status, buttons]);
         let told = b.insets(size, 1.0, false).0;
@@ -201,13 +205,13 @@ mod tests {
         assert_eq!(tall.keyboard, 915.0 * 0.44);
         let short = on(Surface::Phone, 700.0, 300.0);
         assert_eq!(short.words(1.0), "bars guessed top 30, right 48");
-        assert_eq!(short.keyboard, 300.0 * 0.56);
+        assert_eq!(short.keyboard, 300.0 * 0.55);
         assert!(!tall.keyboard_read && !short.keyboard_read);
 
         let tablet = on(Surface::Tablet, 753.0, 1205.0);
         assert_eq!(tablet.words(1.0), "bars guessed 24/48");
         assert_eq!(tablet.keyboard, 300.0);
-        assert_eq!(on(Surface::Tablet, 800.0, 400.0).keyboard, 400.0 * 0.56);
+        assert_eq!(on(Surface::Tablet, 800.0, 400.0).keyboard, 400.0 * 0.55);
     }
 
     #[test]
