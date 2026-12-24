@@ -13,7 +13,7 @@ categories = ["gui", "development-tools::testing"]
 [features]
 default = ["runner"]
 # The runner, the scene builder, and the server. Off: the wire types alone.
-runner = ["dep:egui", "dep:eframe", "dep:egui_kittest", "dep:egui-wgpu", "dep:pollster", "dep:accesskit", "dep:anyhow", "dep:base64", "dep:getrandom", "dep:image", "dep:ahash"]
+runner = ["dep:egui", "dep:eframe", "dep:egui_kittest", "dep:egui-wgpu", "dep:pollster", "dep:accesskit", "dep:anyhow", "dep:base64", "dep:getrandom", "dep:image", "dep:ahash", "dep:windows-sys"]
 
 [dependencies]
 serde.workspace = true
@@ -31,6 +31,10 @@ getrandom = { version = "0.4", optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 # Already in egui's tree; the scene builds every frame and SipHash costs.
 ahash = { version = "0.8.12", default-features = false, features = ["no-rng", "std"], optional = true }
+
+# Tells an agent's pipe from a console on stdin, and when the pipe closes. Already in egui's tree.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 
 [dev-dependencies]
 # The demo and the tests draw text; an app brings its own fonts.

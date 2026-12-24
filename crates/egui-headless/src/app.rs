@@ -14,6 +14,9 @@ use std::time::Duration;
 
 /// How long the app gets to wind down after its stdin closes before the process ends anyway.
 const QUIT_GRACE: Duration = Duration::from_secs(2);
+/// How often a Windows app looks at whether its agent's pipe has closed.
+#[cfg(windows)]
+const PIPE_POLL: Duration = Duration::from_millis(100);
 
 type Build<A> = Box<dyn FnOnce(&eframe::CreationContext<'_>) -> A>;
 type Run<A> = Box<dyn Fn(&mut A, Value) -> anyhow::Result<Value>>;
@@ -197,7 +200,7 @@ fn quit_when_stdin_closes(tx: Sender<Msg>) {
     let _ = std::thread::Builder::new()
         .name("egui-headless-stdin".into())
         .spawn(move || {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            wait_until_stdin_closes();
             eprintln!("egui-headless: stdin closed, so the app quits");
             let _ = tx.send(Msg::Quit);
             std::thread::sleep(QUIT_GRACE);
@@ -217,7 +220,62 @@ fn stdin_is_pipe() -> bool {
         .is_ok_and(|m| m.file_type().is_fifo() || m.file_type().is_socket())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn stdin_is_pipe() -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
+    // SAFETY: GetFileType takes any handle, a bad one too, and touches no memory of ours.
+    unsafe { GetFileType(stdin_handle()) == FILE_TYPE_PIPE }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn stdin_is_pipe() -> bool {
     false
+}
+
+#[cfg(not(windows))]
+fn wait_until_stdin_closes() {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+}
+
+/// Asks the pipe now and then rather than waiting in a read: a read left waiting holds up any
+/// other call on the pipe, and a graphics library that asks about stdin as it loads would hang
+/// the app's start. A pipe that no longer answers is read to its end, at once when it closed.
+#[cfg(windows)]
+fn wait_until_stdin_closes() {
+    use std::io::Read as _;
+    while let Some(waiting) = bytes_waiting() {
+        if waiting == 0 {
+            std::thread::sleep(PIPE_POLL);
+            continue;
+        }
+        let mut stdin = std::io::stdin().take(waiting.into());
+        let _ = std::io::copy(&mut stdin, &mut std::io::sink());
+    }
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+}
+
+/// The bytes waiting on stdin's pipe; `None` when it does not say, as once it has closed.
+#[cfg(windows)]
+fn bytes_waiting() -> Option<u32> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let mut waiting = 0;
+    // SAFETY: with no buffer to fill, the call writes one u32, and `waiting` outlives it.
+    let open = unsafe {
+        PeekNamedPipe(
+            stdin_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            &mut waiting,
+            null_mut(),
+        )
+    };
+    (open != 0).then_some(waiting)
+}
+
+#[cfg(windows)]
+fn stdin_handle() -> std::os::windows::io::RawHandle {
+    use std::os::windows::io::AsRawHandle as _;
+    std::io::stdin().as_raw_handle()
 }
