@@ -27,6 +27,7 @@ ready: demo (pid 71418) at 127.0.0.1:62410
 demo · protocol 1
 command seed: Add n sample tasks (default 5); every fourth is done
 command clear: Remove every task
+command sheet: Open the note page; its button hides under a phone's keyboard unless safe is true
 
 Next: ui_scene to read the screen.
 ```
@@ -39,7 +40,7 @@ ui_find {"text": "New task"}
 
 ```
 scene 1 · 640x480 pt @1x · settled · frame 0.6 ms
-y33 | label "New task" @8-61 | wbmdcxp:textinput "New task" @69-309 | wn276f9:checkbox "Urgent"(off) @317-376 | wydsvm7:combobox "List" ="Home" @384-484 | label "List" @492-512 | w5ri568:button "Add"(disabled) @520-559
+y33 | label "New task" @8-61 | wbmdcxp:textinput "New task" @69-309 | wn276f9:checkbox "Urgent"(off) @317-376 | wnxm2mv:combobox "List" ="Home" @384-484 | label "List" @492-512 | w5ri568:button "Add"(disabled) @520-559
 ```
 
 Add two tasks in one call. `ui_batch` runs the steps in order and returns one reply for all of them:
@@ -130,13 +131,15 @@ y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @9
 | `scene 2` | The read's number. Diffs name it: `scene 3 since 2` |
 | `phone` | After the number: the surface `app_start` named, if it did |
 | `640x480 pt @1x` | Window size in points, and pixels per point. Past 1x the pixels show too: `640x480 pt (1280x960 px) @2x`, the size of a picture. An app that zooms shows `(zoom 1.1)`: its points are the window's over the zoom, and its pictures keep the window's pixels: `1164x709 pt (1280x780 px) @1.1x (zoom 1.1)` |
+| `bars 27/48, app told` | On a phone or tablet: how much of the top and bottom the system's bars take, and whether the app is told. See [Bars and the keyboard](#bars-and-the-keyboard) |
+| `keyboard from y438` | The keyboard is up, and covers the screen from there down |
 | `settled` | Nothing is moving and no tooltip is on its way. `moving` means a spinner or fade was still going after `max_ms` |
 | `focus w33gpkw button "Delete" (hidden, in the list at y86-306)` | The widget that holds keyboard focus, on every read, even out of view |
 | `limits:` | What this scene cannot show |
 | `y86` | The row's top, in points from the window's top |
 | `w33gpkw:button "Delete"` | Ref, role, and words. Only things you can act on show a ref |
 | `@183-238` | Left and right edges, in points |
-| `(off)`, `(on,hidden)` | States: `on`, `off`, `open`, `closed`, `disabled`, `focused`, `elided`, `hidden`, `partly hidden`, `covered` (under a window, or a modal or a pop-up's backdrop that takes its clicks), `faded` (see below), and in `ui_find` `unpainted` |
+| `(off)`, `(on,hidden)` | States: `on`, `off`, `open`, `closed`, `disabled`, `focused`, `elided`, `hidden`, `partly hidden`, `covered` (under a window, or a modal or a pop-up's backdrop that takes its clicks), `under keyboard`, `under status bar`, `under button bar`, `faded` (see below), and in `ui_find` `unpainted` |
 | `="Home"` | The value a field or picker holds |
 | `["Add a task" @55-115, "Enter" @227-259]` | A control that draws its words in two or more runs, like a row that is one button, lists each run with its edges, so a gap or an empty column shows |
 | `text "Rent" @966-994` | Words drawn with the painter, like a chart's callouts and axis words. A chart taller than a row that draws two or more runs of words lists each as a row of its own, even when its name holds them |
@@ -270,6 +273,7 @@ Do not send the steps that ran again. Go on from the one that failed. `Next: ui_
 | `MISSING_GLYPH` | A letter the font lacks | Add a font that has it |
 | `MISALIGNED` | Text off the line its neighbors share, or items in one row at different heights | Fix the alignment or the row's layout |
 | `COVERED` | A widget mostly hidden under a window or other paint, or under a box that takes its clicks and draws nothing. Controls under a modal or a pop-up's backdrop share one flag: `7 controls lie under a modal; ...`. Words drawn under later paint of their own layer, like a label under a bar: `text "Rent" y60 @966-994 40% hidden under later paint`. A tooltip, only over what it is shown for: `tooltip "Rent" covers 60% of shape 40x80 y100 @20-60, what it is shown for` | Expected while a window or modal is open; a fault if not. A tooltip over what it explains is always a fault |
+| `UNDER_BARS` | On a phone or tablet, a control that lies under the keyboard, the status bar, or the button bar, or words under the status bar. A row that a scroll brings clear is no fault, so it is left out | Lay the page out in `Context::content_rect()`, or put it in a scroll area |
 | `PLACEHOLDER` | Leftover text like "Lorem" or "TODO:" | Replace it |
 | `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps | Cut it to a short lead, or set its figures in a column |
 
@@ -352,7 +356,7 @@ ready: demo (pid 24358) at 127.0.0.1:59594 · phone: act with ui_tap, ui_hold, u
 - The mouse tools are `ui_click`, `ui_hover`, `ui_hover_many`, `ui_scroll`, and `ui_drag`. The finger tools are the four below. Every other tool works on every surface.
 - A refusal names the way out: `bad_request: ui_click is a mouse; this run is a phone. Use ui_tap.`
 - A phone or tablet app fills the screen, so the app's smallest and largest window do not count. `ui_resize {"width": 780, "height": 360}` turns the phone on its side.
-- The app is still built for your machine. Code under `#[cfg(target_os = "android")]` or `cfg!(windows)` acts as your machine's. Status bars, the pop-up keyboard, and the camera cutout are not shown.
+- The app is still built for your machine. Code under `#[cfg(target_os = "android")]` or `cfg!(windows)` acts as your machine's.
 - Your machine draws it too. A `windows` run on a Mac shows the Windows keys and layout, not Windows' own graphics or title bar. For those, run the app on Windows. This repo's `.github/workflows/ci.yml` shows how to do it on GitHub.
 
 | Tool | What the finger does |
@@ -367,12 +371,12 @@ After a lift nothing points at the screen, so nothing stays hovered. `ui_type_te
 A hold replies in two parts:
 
 ```
-while held 1000 ms at 80,18:
+while held 1000 ms at 80,45:
 scene 2 since 1 · settled
-+ wcgenpp label "Opens a short guide to the app" y39 @66-245
++ wcgenpp label "Opens a short guide to the app" y66 @66-245
 after the lift:
 scene 3 since 2 · settled
-- wcgenpp label "Opens a short guide to the app" y39 @66-245
+- wcgenpp label "Opens a short guide to the app" y66 @66-245
 ```
 
 - egui takes a press past 0.8 s for a long press, unless the app sets another time. A shorter hold is a slow tap and still clicks. A lift within 50 ms of that time gets a note, since it may do neither.
@@ -387,6 +391,59 @@ A swipe lifts while it moves, so a list coasts on for up to 4 s. The reply waits
 - A swipe past the edge is refused with the farthest it may go. So is one too short to be more than a tap.
 
 In a `ui_batch`, a step before the last keeps what its hold, swipe, or drag showed, as `step 2: while held 1000 ms at ...`.
+
+### Bars and the keyboard
+
+A phone keeps a strip at the top for its status bar and one at the bottom for its three buttons. When a text field takes focus, a keyboard slides over the lower part of the app. A `phone` or `tablet` run has all three, in the text and in pictures. Tap a field, and the reply says what the keyboard did:
+
+```
+ui_tap {"ref": "w5g68ij"}
+```
+
+```
+scene 3 since 2 · settled
+~ w5g68ij textinput "Note" y60 @45-325 focused  (was "Note")
+keyboard up from y438, over 1 row
+focus w5g68ij textinput "Note" (was none)
+```
+
+The next scene shows what it hides:
+
+```
+scene 4 · phone · 360x780 pt (1080x2340 px) @3x · bars 27/48, app told · keyboard from y438 · settled · focus w5g68ij textinput "Note" · frame 0.8 ms
+...
+y744 | whc8sxv:button "Save note"(under keyboard) @8-128
+flags:
+! note UNDER_BARS keyboard covers 1 control: whc8sxv button "Save note". Press BrowserBack to close it, or scroll
+```
+
+`ui_press_key {"key": "BrowserBack"}` is the phone's Back button. While the keyboard is up it closes the keyboard, and the app gets no key:
+
+```
+closed the keyboard; the app got no key
+scene 5 since 4 · settled
+keyboard down
+focus w5g68ij textinput "Note"
+```
+
+Tap the field to bring the keyboard back. It also drops when focus leaves the last field.
+
+**Make room for them in the app.** egui 0.38 on Android does not tell an app where the bars are, so the header says `app not told` and the page may start under the status bar, as it would on the phone. If your phone build does tell egui, by filling `RawInput::safe_area_insets`, say so where the app starts:
+
+```rust
+egui_headless::app("my-app", build).knows_safe_area().run()
+```
+
+The run then fills the insets on every frame, and the header says `app told`. Lay the page out in `ui.ctx().content_rect()`, the part of the screen that is left. `egui_headless::keyboard_up(ctx)` says whether the keyboard is up, for a page that changes with it. Off a phone run it says no.
+
+What to know before you trust it:
+
+- The sizes come from a Galaxy S22: 27 points on top, 48 below, and a keyboard of 342. On its side, the bars were read and the keyboard was not. A size nobody read says `guessed`, like `bars guessed 24/48` on a tablet or `keyboard guessed from y160`. Another phone or keyboard app has its own.
+- The bottom bar is the one with three buttons. Phones set to swipe for Back have a thinner one.
+- On its side, the phone's header reads `bars top 30, right 48`. The app is also told of 27 points on the left, where the camera sits.
+- An app's own `raw_input_hook` runs last, so insets it sets win.
+- The keyboard stays up while its field keeps focus, even scrolled out of view, where a phone may drop it. An app that hides the keyboard with `ViewportCommand::IMEAllowed` is not followed.
+- `"env": {"EGUI_HEADLESS_BARS": "none"}` on `app_start` runs with no bars and no keyboard. The header says `bars none`.
 
 ## Edges
 
@@ -523,7 +580,7 @@ If the app sets a smallest or largest window in its `NativeOptions`, hand the sa
 
 ## The demo
 
-The demo is a small to-do app in `crates/egui-headless/examples/demo.rs`. It has two commands: `seed` (`{"n": 5}` adds 5 sample tasks; every fourth is done) and `clear`. It has tooltips on Help and Details, a hover card over the form from "Open file…", a chart whose hover fades the other bars and shows a small table, and a Help window whose key rows are one button each.
+The demo is a small to-do app in `crates/egui-headless/examples/demo.rs`. It has three commands: `seed` (`{"n": 5}` adds 5 sample tasks; every fourth is done), `clear`, and `sheet` (opens a page to write a note on; `{"safe": true}` keeps its button clear of a phone's keyboard). It has tooltips on Help and Details, a hover card over the form from "Open file…", a chart whose hover fades the other bars and shows a small table, and a Help window whose key rows are one button each.
 
 ```sh
 cargo run --example demo        # in a window
@@ -540,6 +597,7 @@ The demo has planted faults to find:
 | The task boxes have no names | `UNLABELLED` on each task's box |
 | A task name over 30 letters sits too low | `MISALIGNED`, like "Call the bank about the card fee" after `seed` |
 | The Details hover is a wall of words | `HOVER_WALL` when you hover Details: its lead wraps |
+| The note page's button sits under the keyboard | `UNDER_BARS` on a `phone` run, after `sheet` and a tap in its field |
 
 The repo's own end-to-end test drives the demo through the MCP server:
 
@@ -583,6 +641,7 @@ These settings work on any app you start, through `env` on `app_start` or your s
 | `EGUI_HEADLESS_SURFACE` | `phone`, `tablet`, `mac`, or `windows` |
 | `EGUI_HEADLESS_PIXELS_PER_POINT` | The screen's scale, 0.25 to 8; `2` is a Retina screen |
 | `EGUI_HEADLESS_THEME` | The system theme the app sees: `light` or `dark` |
+| `EGUI_HEADLESS_BARS` | `none` runs a phone or tablet with no bars and no keyboard |
 | `EGUI_HEADLESS_ADDR` | Where the app listens, like `127.0.0.1:7878`; this machine alone |
 | `EGUI_HEADLESS_TOKEN` | The token each request must carry; a random one if unset |
 

@@ -110,6 +110,8 @@ Name the surface when the app starts: `app_start {"command": "cargo", "args": ["
 
 A click on a phone is refused, and the reply names the finger tool to use. So a test can never pass with a mouse the phone does not have. With no surface, the run is the machine it runs on.
 
+A phone run also has the phone's status bar, its button bar, and a keyboard that comes up when a text field takes focus. The text and the pictures show what they cover, so a Save button lost under the keyboard gets a flag. The sizes come from a Galaxy S22. Tablet sizes are guesses, and the text says so. The [guide](docs/agent-guide.md#bars-and-the-keyboard) shows how an app makes room for them.
+
 This is your app built for your machine, not for the phone. Code marked for one system alone, like `#[cfg(target_os = "android")]`, is left out. Check that part on a real device.
 
 ## Flags
@@ -127,6 +129,7 @@ Each read ends with flags. A flag names a fault in the layout.
 | `MISSING_GLYPH` | A letter the font lacks, drawn as a box |
 | `MISALIGNED` | Text sits off the line its neighbors share |
 | `COVERED` | A widget hides under a window or other paint, or a tooltip hides what it is shown for |
+| `UNDER_BARS` | A phone's keyboard or bars cover a control |
 | `PLACEHOLDER` | Text left over, like "Lorem" or "TODO:" |
 | `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps |
 

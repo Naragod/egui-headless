@@ -36,6 +36,9 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - No hover on a phone: read a tooltip with `ui_hold`. It holds 1000 ms, a long press; `"ms": 300` with a `path` pictures the pressed color.
 - `ui_swipe {"from": "...", "dy": -300}` goes down a list and coasts. `"rest": true` stops it with the finger. The first swipe of a run scrolls no list; swipe again.
 - Swipe from a chart and from beside it. A chart that takes drags can trap the page.
+- A phone's bars and keyboard cover the app. The header says `bars 27/48, app told · keyboard from y438`; a covered row reads `(under keyboard)`, and `UNDER_BARS` names the controls lost there. Tap each field, then check the button you press next still shows.
+- `ui_press_key {"key": "BrowserBack"}` closes the keyboard, as the phone's Back does. With the keyboard down, the app gets the key.
+- `app not told`: the app does not know where the bars are, as stock egui 0.38 on Android. If its phone build does tell egui, add `.knows_safe_area()` to the headless app and lay out in `ctx.content_rect()`.
 - Test each page on each surface the app ships for. A pass on `mac` says nothing about a phone.
 
 ## Rules of thumb
