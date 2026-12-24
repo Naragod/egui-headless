@@ -9,6 +9,8 @@ pub const ROW_BAND: f32 = 6.0;
 /// Base32 characters in a ref after its `w`: 30 bits, so a clash among a few thousand
 /// widgets stays rare.
 const REF_LEN: usize = 6;
+/// The characters a ref is made of, after its `w`.
+const ABC: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
 /// A control taller than this spans many rows; the text beside its middle says nothing of it.
 pub(super) const TALL: f32 = 6.0 * ROW_BAND;
 /// The bits of the mixed hash a ref keeps: 5 a character.
@@ -58,6 +60,9 @@ impl RefBook {
 /// its words; paint, which has none, by its place among the same. A widget keeps the ref
 /// `book` holds for its id and key; a fresh ref skips one the book gave a widget of another
 /// key, or, for a key its words alone make, another widget.
+///
+/// A ref made any other way than from its key alone is marked `by_order`: egui numbers its
+/// widgets by place, so in another run it may name another widget.
 pub fn assign(ws: &mut [Widget], book: &mut RefBook) {
     let mut texts: Vec<(f32, usize)> = ws
         .iter()
@@ -94,7 +99,7 @@ pub fn assign(ws: &mut [Widget], book: &mut RefBook) {
         let nth = count.entry(*base).or_insert(0);
         let mut h = match (shared[base] > 1, w.id) {
             (true, id) if id != 0 => Fnv(*base).field("twin").bytes(&id.to_le_bytes()).0,
-            _ => Fnv(*base).bytes(&nth.to_le_bytes()).0,
+            _ => nth_of(*base, *nth),
         };
         *nth += 1;
         if refs[i].is_some() {
@@ -108,15 +113,30 @@ pub fn assign(ws: &mut [Widget], book: &mut RefBook) {
         seen.insert(mix(h) & REF_BITS);
         refs[i] = Some(short_ref(h));
     }
-    for ((w, (base, _)), r) in ws.iter_mut().zip(&keys).zip(refs) {
+    for ((w, (base, strong)), r) in ws.iter_mut().zip(&keys).zip(refs) {
         w.r#ref = r.unwrap_or_default();
+        let wordless = w.name.is_empty() && !strong;
+        w.by_order = shared[base] > 1 || wordless || w.r#ref != short_ref(nth_of(*base, 0));
         book.note(&w.r#ref, w.id, *base);
     }
 }
 
+/// The hash of the `nth` widget of a key, for one alone or for paint, which has no egui id.
+fn nth_of(base: u64, nth: u32) -> u64 {
+    Fnv(base).bytes(&nth.to_le_bytes()).0
+}
+
+/// The refs a reply's text prints. A word of the same shape counts as one too.
+pub fn refs_in(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| {
+            word.strip_prefix('w')
+                .is_some_and(|rest| rest.len() == REF_LEN && rest.bytes().all(|b| ABC.contains(&b)))
+        })
+}
+
 /// The bits a ref holds, read back from its characters.
 fn ref_bits(r: &str) -> u64 {
-    const ABC: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
     r.bytes().skip(1).enumerate().fold(0, |bits, (i, c)| {
         let v = ABC.iter().position(|a| *a == c).unwrap_or(0) as u64;
         bits | (v << (5 * i))
@@ -125,7 +145,6 @@ fn ref_bits(r: &str) -> u64 {
 
 /// A short ref from a hash: `w` plus [`REF_LEN`] base32 characters of its mixed low bits.
 fn short_ref(hash: u64) -> String {
-    const ABC: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
     let mut out = String::from("w");
     let mut v = mix(hash);
     for _ in 0..REF_LEN {

@@ -100,6 +100,8 @@ pub(crate) struct Runner<A> {
     surface: Option<Surface>,
     /// What the frames since the last request came in showed.
     turn: Turn,
+    /// Refs a reply that went out printed: the ones the agent can know from this run.
+    printed: HashSet<String>,
 }
 
 /// What one request's frames showed, for its reply.
@@ -111,6 +113,11 @@ struct Turn {
     outside: bool,
     /// The egui id of the last widget that took a click.
     clicked: Option<egui::Id>,
+    /// Refs the request named that no reply had printed, each with a note on what it is here,
+    /// or `None` when it was refused.
+    strangers: Vec<(String, Option<String>)>,
+    /// The request waited for the app to settle so a stranger could show.
+    looked: bool,
 }
 
 /// A widget a frame showed: its ref and words.
@@ -184,6 +191,7 @@ impl<A: eframe::App> Runner<A> {
             system_theme: options.system_theme,
             surface: options.surface,
             turn: Turn::default(),
+            printed: HashSet::new(),
         })
     }
 
@@ -228,10 +236,41 @@ impl<A: eframe::App> Runner<A> {
                 Some(sent) => self.told(reply, sent),
                 None => reply,
             })
+            .map(|reply| self.introduced(reply))
             .unwrap_or_else(|refused| refused);
-        if reply.send(answer).is_err() {
-            self.take_back();
+        let printed = self.printed_in(&answer);
+        match reply.send(answer) {
+            Ok(()) => self.note_printed(printed),
+            Err(_) => self.take_back(),
         }
+    }
+
+    /// The reply with a note for each ref the request named that no reply had printed.
+    fn introduced(&self, reply: Reply) -> Reply {
+        let notes = self.turn.strangers.iter().filter_map(|(_, n)| n.as_ref());
+        notes
+            .rev()
+            .fold(reply, |reply, note| with_note(reply, note))
+    }
+
+    /// The refs a reply prints, less the strangers it refused: a refusal repeats the agent's
+    /// own ref back and shows nothing of the screen it came from.
+    fn printed_in(&self, reply: &Reply) -> Vec<String> {
+        let refused = |r: &str| {
+            let mut strangers = self.turn.strangers.iter();
+            strangers.any(|(s, note)| s == r && (!reply.ok || note.is_none()))
+        };
+        scene::refs_in(&reply.text)
+            .filter(|r| !refused(r))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn note_printed(&mut self, refs: Vec<String>) {
+        if self.printed.len() > KNOWN_REFS {
+            self.printed.clear();
+        }
+        self.printed.extend(refs);
     }
 
     /// The reply to an act, saying so when nothing came of it.
@@ -1327,8 +1366,12 @@ impl<A: eframe::App> Runner<A> {
     }
 
     /// A ref acts on the widget it named at the last read, if that widget still shows the same
-    /// role and words on the current frame.
+    /// role and words on the current frame. A ref no reply has printed may come from an
+    /// earlier run, so it is met first.
     fn resolve(&mut self, id: u64, r: &str) -> Result<Widget, Reply> {
+        if !self.printed.contains(r) {
+            self.meet(id, r)?;
+        }
         let Some(was) = self.known_refs.get(r).cloned() else {
             return Err(unknown_ref(id, r));
         };
@@ -1338,6 +1381,39 @@ impl<A: eframe::App> Runner<A> {
             return Err(ref_gone(id, r, &was, here, &self.latest));
         };
         Ok(w.clone())
+    }
+
+    /// Looks for a ref no reply has printed, waiting once a request for the app to settle. The
+    /// widget it names is noted for the reply; one that only its order tells apart is refused,
+    /// as in another run its ref may have named its twin.
+    fn meet(&mut self, id: u64, r: &str) -> Result<(), Reply> {
+        self.step_if_due();
+        if self.latest.widget(r).is_none() && !self.turn.looked {
+            self.settle(DEFAULT_MAX_MS);
+            // What the app drew on its own is not what the act changed.
+            self.turn = Turn {
+                strangers: std::mem::take(&mut self.turn.strangers),
+                looked: true,
+                ..Turn::default()
+            };
+        }
+        let Some(w) = self.latest.widget(r).cloned() else {
+            self.turn.strangers.push((r.to_owned(), None));
+            return Ok(());
+        };
+        if w.by_order {
+            self.turn.strangers.push((r.to_owned(), None));
+            return Err(unsure_ref(id, r, &w));
+        }
+        let note = format!(
+            "note: this run had not shown {r} yet; here it is {}",
+            scene::at_a_glance(&w)
+        );
+        if !self.turn.strangers.iter().any(|(s, _)| s == r) {
+            self.turn.strangers.push((r.to_owned(), Some(note)));
+        }
+        self.known_refs.insert(r.to_owned(), w);
+        Ok(())
     }
 
     /// Runs the frame the app asked for if it is already due, so what follows sees the screen
@@ -1688,6 +1764,16 @@ fn unknown_ref(id: u64, r: &str) -> Reply {
     bad_request(
         id,
         format!("no scene so far has shown ref {r}; read the scene and use a ref from it"),
+    )
+}
+
+fn unsure_ref(id: u64, r: &str, w: &Widget) -> Reply {
+    bad_request(
+        id,
+        format!(
+            "{r} is {} \"{}\" here, one of several alike that only their order tells apart, and this run had not shown it, so it may be another one. Read the screen first",
+            w.role, w.name
+        ),
     )
 }
 
@@ -2174,6 +2260,7 @@ mod tests {
             unpainted: false,
             hit_order: None,
             named_id: false,
+            by_order: false,
             row_box: None,
             takes_click: false,
             faded: false,
