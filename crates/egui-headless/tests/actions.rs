@@ -629,3 +629,31 @@ fn an_old_ref_to_a_disabled_button_gets_the_disabled_refusal() {
     let why = format!("{old} button \"Add\" is disabled");
     assert!(refused.contains(&why), "{refused}");
 }
+
+#[test]
+fn changes_reads_what_moved_since_the_last_read_once() {
+    let (_app, mut c) = seeded(0);
+    let field = c.ref_of("textinput", "New task");
+    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Pay rent", "observe": "none" }));
+    c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none" }));
+    let changes = json!({ "op": "changes" });
+    let first = c.ok(changes.clone()).text;
+    assert!(first.contains("1 open"), "{first}");
+    let second = c.ok(changes).text;
+    assert!(!second.contains("1 open"), "{second}");
+}
+
+#[test]
+fn a_quiet_wait_or_resize_leaves_earlier_changes_for_the_next_diff() {
+    let (_app, mut c) = seeded(0);
+    let field = c.ref_of("textinput", "New task");
+    c.ok(json!({ "op": "type_text", "target": by_ref(&field), "text": "Pay rent", "observe": "none" }));
+    c.ok(json!({ "op": "press_key", "key": "Enter", "observe": "none" }));
+    let waited = c.ok(json!({ "op": "wait_for", "text": "Pay rent", "observe": "none" }));
+    assert!(waited.text.starts_with("ok · scene"), "{}", waited.text);
+    let resize = json!({ "op": "resize", "width": 700, "height": 500, "observe": "none" });
+    let resized = c.ok(resize);
+    assert!(resized.text.starts_with("ok · scene"), "{}", resized.text);
+    let diff = c.ok(json!({ "op": "changes" })).text;
+    assert!(diff.contains("1 open"), "{diff}");
+}
