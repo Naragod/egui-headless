@@ -127,6 +127,11 @@ pub fn key_diff(before: &Scene, after: &Scene) -> String {
     diff_with(before, after, true)
 }
 
+/// Whether a diff from `before` to `after` would have a widget row to print.
+pub fn rows_differ(before: &Scene, after: &Scene) -> bool {
+    !widget_changes(before, after).lines.is_empty()
+}
+
 /// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
 /// raised since `before`, the last read, on a line of its own.
 pub fn hover_card(before: &Scene, after: &Scene) -> String {
@@ -153,8 +158,9 @@ fn diff_with(before: &Scene, after: &Scene, always_focus: bool) -> String {
     let changes = widget_changes(before, after);
     let notes = diff_notes(before, after, always_focus);
     let fresh = fresh_flags(before, after);
-    if changes.lines.is_empty() && notes.is_empty() && fresh.is_empty() {
-        return format!("{head}no changes\n");
+    let same = notes.is_empty() || (always_focus && diff_notes(before, after, false).is_empty());
+    if changes.lines.is_empty() && same && fresh.is_empty() {
+        return format!("{head}no changes\n{}", lines_text(&[], &notes));
     }
     let flags = flag_lines(&fresh, "new ");
     let full = format!("{head}{}{flags}", lines_text(&changes.lines, &notes));
