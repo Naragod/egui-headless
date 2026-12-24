@@ -2,7 +2,7 @@
 
 use super::words::words;
 use super::write::{
-    CELL_GAP, flag_lines, focus_words, motion, place, quoted_list, row_groups, row_line,
+    CELL_GAP, flag_line, flag_lines, focus_words, motion, place, quoted_list, row_groups, row_line,
     shown_words, taken_out, value_part, write,
 };
 use super::{Filter, Flag, Scene, Widget, tooltip};
@@ -55,8 +55,7 @@ pub fn reads_differ(before: &Scene, after: &Scene) -> bool {
 pub fn hover_card(before: &Scene, after: &Scene) -> String {
     let mut out = tooltip::cards(after);
     for f in fresh_flags(before, after) {
-        let severity = format!("{:?}", f.severity).to_lowercase();
-        let _ = write!(out, "\n  ! {severity} {} {}", f.kind, f.detail);
+        let _ = write!(out, "\n  {}", flag_line(f, ""));
     }
     out
 }

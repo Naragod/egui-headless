@@ -499,30 +499,10 @@ fn add_shape_items(
 /// A shown widget for paint, in its owner's window and layer.
 fn paint_item(role: &str, rect: Rect, shown: Rect, owner: Option<&Widget>) -> Widget {
     Widget {
-        r#ref: String::new(),
-        id: 0,
-        role: role.into(),
-        name: String::new(),
-        value: String::new(),
-        elided: None,
-        rect,
-        shown,
-        hidden: false,
-        clickable: false,
-        state: String::new(),
         container: owner.map(window_of).unwrap_or_default(),
-        viewport: None,
         pane: owner.and_then(|w| w.pane),
         layer: owner.and_then(|w| w.layer),
-        covered: false,
-        unpainted: false,
-        hit_order: None,
-        named_id: false,
-        by_order: false,
-        row_box: None,
-        takes_click: false,
-        faded: false,
-        parts: Vec::new(),
+        ..Widget::bare(role, rect, shown)
     }
 }
 
@@ -562,7 +542,7 @@ fn mark_unpainted(widgets: &mut [Widget], marks: &[Rect], screen: Rect) {
                 let other = &widgets[o];
                 o != i
                     && other.rect.area() < w.rect.area()
-                    && same_layer(other, w)
+                    && other.same_layer(w)
                     && other.rect.expand(OWN_PAINT_REACH).contains_rect(m)
             })
         };
@@ -572,11 +552,6 @@ fn mark_unpainted(widgets: &mut [Widget], marks: &[Rect], screen: Rect) {
     for (w, u) in widgets.iter_mut().zip(unpainted) {
         w.unpainted = u;
     }
-}
-
-/// Both sit on one layer, when egui reported each one's.
-fn same_layer(a: &Widget, b: &Widget) -> bool {
-    a.layer.is_none() || b.layer.is_none() || a.layer == b.layer
 }
 
 /// Top to bottom, then left to right, keeping every index into the widgets in step.

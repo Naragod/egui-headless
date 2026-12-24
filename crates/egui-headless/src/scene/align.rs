@@ -4,7 +4,7 @@
 
 use super::flags::{Kind, flag, refs_of, visible_texts};
 use super::grid::Grid;
-use super::refs::{ROW_BAND, is_plain_text};
+use super::refs::{ROW_BAND, TALL, is_plain_text};
 use super::words::words;
 use super::{Flag, Scene, TextRun, Widget};
 use crate::protocol::Severity;
@@ -19,8 +19,6 @@ const COLUMN_REACH: f32 = 240.0;
 const ROW_GAP: f32 = 32.0;
 /// A middle this far off its row's reads as set too high or too low.
 const ROW_OFF: f32 = 2.0;
-/// A widget taller than this spans rows, so its middle says nothing of one row.
-const TALL: f32 = 6.0 * ROW_BAND;
 
 pub fn misaligned(s: &Scene) -> Vec<Flag> {
     let homes = Homes::new(s);

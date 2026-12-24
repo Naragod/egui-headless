@@ -205,18 +205,13 @@ fn widgets(
         } = context.get(id).copied().unwrap_or_default();
         let clipped = clip_of(clips, id.0, rect).unwrap_or(rect);
         let shown = viewport.map_or(clipped, |v| clipped.intersect(viewports[v].0.rect));
+        let role = roles
+            .entry(role)
+            .or_insert_with(|| format!("{role:?}").to_lowercase());
         out.push(Widget {
-            r#ref: String::new(),
             id: id.0,
-            role: roles
-                .entry(role)
-                .or_insert_with(|| format!("{role:?}").to_lowercase())
-                .clone(),
             name,
             value,
-            elided: None,
-            rect,
-            shown,
             hidden: rect.is_positive() && !shown.is_positive(),
             clickable,
             state: state_of(node, *id == tree.focus),
@@ -224,15 +219,9 @@ fn widgets(
             viewport,
             pane,
             layer: clips.get(&id.0).map(|w| w.layer_id),
-            covered: false,
-            unpainted: false,
-            hit_order: None,
-            named_id: false,
-            by_order: false,
             row_box: row_box(clips, id.0),
             takes_click: takes_click(clips, id.0),
-            faded: false,
-            parts: Vec::new(),
+            ..Widget::bare(role, rect, shown)
         });
     }
     out
@@ -382,32 +371,15 @@ pub(super) fn later_rows(tree: &Tree, clips: &HashMap<u64, WidgetRect>) -> HashS
 
 fn unseen_widget(clips: &HashMap<u64, WidgetRect>, w: &WidgetRect) -> Widget {
     Widget {
-        r#ref: String::new(),
         id: w.id.value(),
-        role: "unknown".into(),
-        name: String::new(),
-        value: String::new(),
-        elided: None,
-        rect: w.rect,
-        shown: w.interact_rect,
-        hidden: false,
         clickable: true,
         state: match w.enabled {
             true => String::new(),
             false => "disabled".into(),
         },
-        container: String::new(),
-        viewport: None,
-        pane: None,
         layer: Some(w.layer_id),
-        covered: false,
-        unpainted: false,
-        hit_order: None,
-        named_id: false,
-        by_order: false,
         row_box: row_box(clips, w.id.value()),
         takes_click: w.enabled,
-        faded: false,
-        parts: Vec::new(),
+        ..Widget::bare("unknown", w.rect, w.interact_rect)
     }
 }
