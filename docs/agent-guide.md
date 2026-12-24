@@ -203,7 +203,7 @@ scene 8 since 2 · settled
 
 - A name is the words a row prints in quotes. Case and runs of space are ignored. A value, like the `="Home"` of a picker, is no name.
 - The reply opens with the control it used, and its ref.
-- A control with this very name comes first. If there is none, the app waits for the screen to settle. Then a control whose name holds the words will do.
+- A control with this very name comes first. If there is none, the app waits for the screen to settle. Then a control whose name holds the words will do. Words and numbers stay whole: `Delete 1` is not `Delete 10`, and `No` is not `Notes`.
 - `ui_type_text` looks at fields alone, the others at controls alone. A plain label is neither.
 - Two or more fit: none is used, and the reply lists them. Give one's ref, or add a `"role"`:
 
@@ -212,7 +212,7 @@ bad_request: 4 controls fit the name "Delete", so none was used: w33gpkw button 
 ```
 
 - Controls scrolled out of view count too, marked `(hidden)`. When the one that fits is out of view, disabled, or covered, the act is refused as it is by ref.
-- None fits: `no control is named "Remove"`, then the closest ones. A field with a plain label beside it has no name of its own; the reply gives its ref.
+- None fits: `no control is named "Remove"`, then the closest ones. A field with a plain label beside it has no name of its own; the reply gives its ref. A list with rows not laid out gets a note, as the control may be on one of those.
 - A button that shows its shortcut has it in its name, like `button "Add a task Enter"`. `"Add a task"` still finds it, as long as no other name holds those words.
 - `ui_scroll`, `ui_swipe`, `ui_pinch`, `ui_drag`, and `ui_hover_many` take refs and points alone.
 
@@ -225,6 +225,7 @@ With `"gone": true` it waits until no widget holds them:
 - A row scrolled out of view is still there. So are words left in a field; `"role": "label"` leaves the field out.
 - It looks each time the screen settles, so the click before it has done its work. Work that lands later can still bring the words back. Wait first for something that work shows, then for what should be gone.
 - `note: the list at y86-306 runs on 900 pt below with nothing laid out; scroll it to be sure`: the words may be on a row the app has not laid out.
+- `note: w7hnzqp label "12 open" y57 @8-53 has "2 open" inside a longer number, which does not count`: look at that row, as it may be the one you mean.
 - `note: nothing this run remembers held "Buy mlk"; check the spelling`: words that never showed are always gone.
 - It takes no `region`, as a row can scroll out of one.
 
