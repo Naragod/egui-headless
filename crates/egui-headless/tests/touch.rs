@@ -66,6 +66,24 @@ fn a_tap_stays_a_tap_when_frames_run_slow() {
 }
 
 #[test]
+fn a_tap_clicks_and_types_when_one_frame_outlasts_it() {
+    let (_app, mut c) = page_with("phone", &[(FRAME_MS_ENV, "450")]);
+    let reply = tap(&mut c, "Menu");
+    assert!(!reply.contains("note:"), "{reply}");
+    assert_eq!(facts(&mut c)["menu_clicks"], 1);
+    type_note(&mut c, "milk");
+    assert_eq!(note(&mut c), "milk");
+}
+
+#[test]
+fn a_tap_says_when_a_frame_held_it_too_long_to_click() {
+    let (_app, mut c) = page_with("phone", &[(FRAME_MS_ENV, "900")]);
+    let reply = tap(&mut c, "Menu");
+    assert!(reply.starts_with("note: the finger was down"), "{reply}");
+    assert_eq!(facts(&mut c)["menu_clicks"], 0);
+}
+
+#[test]
 fn a_tap_waits_for_no_tooltip() {
     let (_app, mut c) = page("phone");
     let reply = tap(&mut c, "Tip");
