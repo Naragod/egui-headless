@@ -556,6 +556,15 @@ fn an_act_whose_work_shows_on_no_row_is_not_called_dead() {
 }
 
 #[test]
+fn a_dead_click_is_called_dead_in_an_app_that_sends_its_title_every_frame() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    c.command("keep_title", json!({}));
+    let reply = c.ok(json!({ "op": "click", "target": at(700.0, 700.0) }));
+    assert!(reply.text.contains("the click was sent"), "{}", reply.text);
+}
+
+#[test]
 fn text_sent_to_a_point_with_no_field_says_so() {
     let app = App::start("edge");
     let mut c = app.client();
@@ -626,7 +635,7 @@ fn a_ref_of_no_run_is_refused_as_before() {
     let click = json!({ "op": "click", "target": by_ref("wzzzzzz") });
     let refused = c.refused(click, ErrorKind::BadRequest).text;
     assert!(
-        refused.contains("no scene so far has shown ref wzzzzzz"),
+        refused.contains("no recent scene has shown ref wzzzzzz"),
         "{refused}"
     );
 }
