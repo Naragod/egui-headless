@@ -136,6 +136,13 @@ fn answer(env: Envelope) -> Reply {
             ErrorKind::UiBlocked,
             "the app's own code has held its UI thread for 2.0 s. This request was dropped before it ran.",
         ),
+        Request::Changes { .. } if std::env::var("FAKE_OLD").is_ok() => {
+            Reply::err(id, ErrorKind::BadRequest, "not a request: changes")
+        }
+        Request::Tap {
+            target: Target::Ref(r),
+            ..
+        } if r == "wslow" => Reply::ok(id, "note: a slow tap\nok · scene 4 · settled"),
         Request::Hold { .. } => Reply::ok(
             id,
             "while held 1000 ms at 5,5:\nscene 3 since 2 · settled\n+ wmenu label \"Menu row\"\nafter the lift:\nok · scene 4 · settled",
@@ -765,6 +772,77 @@ fn finger_tools_send_their_acts_and_a_batch_keeps_what_a_hold_showed() {
     assert!(failed.contains(shown.trim_end()), "{failed}");
 }
 
+fn click(r: &str) -> Value {
+    json!({"tool": "ui_click", "ref": r})
+}
+
+#[test]
+fn a_failed_batch_says_which_steps_ran_and_what_they_changed() {
+    let mut mcp = Mcp::start();
+    mcp.call("app_start", fake(json!({})));
+    let mut run = |args: Value| text(&mcp.call("ui_batch", args));
+    let gone =
+        "ref_gone: step 2 of 3: wgone is gone; same words: w2bcd\nstep 1 ran; step 3 did not";
+    let middle = json!([click("w1"), click("wgone"), click("w3")]);
+    let changes = r#"{"op":"changes","max_ms":1500}"#;
+    assert_eq!(
+        run(json!({"steps": middle, "max_ms": 9})),
+        format!("{gone}\n{changes}")
+    );
+    assert_eq!(
+        run(json!({"steps": middle, "observe": "none"})),
+        format!("{gone}. Next: ui_scene")
+    );
+    let whole = run(json!({"steps": middle, "observe": "scene"}));
+    assert!(
+        whole.starts_with(&format!("{gone}\n{{\"op\":\"scene\"")),
+        "{whole}"
+    );
+    let first = run(json!({"steps": [click("wgone"), click("w1")]}));
+    assert!(
+        first.ends_with("w2bcd\nstep 2 did not run"),
+        "nothing ran, so nothing is read: {first}"
+    );
+    let tap = json!({"tool": "ui_tap", "ref": "wslow"});
+    let last = run(json!({"steps": [tap, click("w1"), click("wgone")]}));
+    let noted = format!("\nsteps 1 to 2 ran\nstep 1: note: a slow tap\n{changes}");
+    assert!(last.ends_with(&noted), "{last}");
+    let blocked = run(json!({"steps": [click("w1"), click("wblock")]}));
+    assert!(
+        blocked.starts_with("ui_blocked: step 2 of 2")
+            && blocked.ends_with("\nstep 1 ran. Next: ui_scene"),
+        "{blocked}"
+    );
+    let bad = run(json!({"steps": [click("w1"), {"tool": "ui_find", "text": "x"}]}));
+    assert!(
+        bad.starts_with("bad_args: step 2:") && bad.ends_with("; no step ran"),
+        "{bad}"
+    );
+}
+
+#[test]
+fn a_batch_that_ends_in_a_wait_still_shows_what_its_steps_changed() {
+    let mut mcp = Mcp::start();
+    mcp.call("app_start", fake(json!({})));
+    let wait = json!({"tool": "ui_wait_for", "text": "Saved"});
+    let steps = json!({"steps": [click("w1"), wait]});
+    let reply = text(&mcp.call("ui_batch", steps));
+    assert_eq!(reply, r#"{"op":"changes","max_ms":1500}"#);
+    let quiet = json!({"steps": [click("w1"), wait], "observe": "none"});
+    let reply = text(&mcp.call("ui_batch", quiet));
+    assert!(reply.contains(r#""op":"wait_for""#), "{reply}");
+}
+
+#[test]
+fn an_app_on_an_older_crate_still_gets_the_steps_named() {
+    let mut mcp = Mcp::start();
+    let mut start = fake(json!({"FAKE_OLD": "1"}));
+    start["app"] = json!("old");
+    mcp.call("app_start", start);
+    let failed = text(&mcp.call("ui_batch", json!({"steps": [click("w1"), click("wgone")]})));
+    assert!(failed.ends_with("\nstep 1 ran. Next: ui_scene"), "{failed}");
+}
+
 /// The pid in a "ready: name (pid N)" reply.
 fn ready_pid(result: &Value) -> i32 {
     let body = text(result);
@@ -1020,6 +1098,38 @@ fn drives_the_demo_app() {
     assert!(ok(mcp.call("ui_click", json!({"ref": delete}))).contains(r#"label "2 open""#));
     let gone = assert_fails(&mcp.call("ui_click", json!({"ref": delete})), "ref_gone: ");
     assert_eq!(gone.matches("ref_gone").count(), 1, "{gone}");
+
+    // A batch that fails part way shows what the steps before it did, once.
+    let field_step = |words: &str| json!({"tool": "ui_type_text", "ref": field, "text": words});
+    let enter = json!({"tool": "ui_press_key", "key": "Enter"});
+    let missing = json!({"tool": "ui_wait_for", "text": "zebra", "max_ms": 200});
+    for (words, last, open, kind) in [
+        (
+            "Rent",
+            json!({"tool": "ui_click", "ref": delete}),
+            "3 open",
+            "ref_gone: ",
+        ),
+        ("Bread", missing, "4 open", "timeout: "),
+    ] {
+        let steps = json!({"steps": [field_step(words), enter, last, enter]});
+        let failed = assert_fails(&mcp.call("ui_batch", steps), kind);
+        assert!(
+            failed.contains("steps 1 to 2 ran; step 4 did not"),
+            "{failed}"
+        );
+        assert!(failed.contains(&format!(r#"label "{open}""#)), "{failed}");
+        let next = ok(mcp.call("ui_press_key", json!({"key": "F5"})));
+        assert!(!next.contains(open), "{next}");
+    }
+    // A wait or a resize inside a batch takes none of its changes away.
+    let shown = json!({"tool": "ui_wait_for", "text": "Eggs"});
+    let resize = json!({"tool": "ui_resize", "width": 800, "height": 600});
+    let batch = ok(mcp.call(
+        "ui_batch",
+        json!({"steps": [field_step("Eggs"), enter, shown, resize, shown]}),
+    ));
+    assert!(batch.contains(r#"label "5 open""#), "{batch}");
 
     ok(mcp.call("ui_hover", json!({"ref": help})));
     ok(mcp.call("ui_scroll", json!({"x": 100, "y": 100, "dy": -120})));
