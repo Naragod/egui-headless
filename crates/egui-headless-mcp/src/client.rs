@@ -170,9 +170,53 @@ fn closed_or_io(e: std::io::Error) -> CallError {
     }
 }
 
+/// How long a request may take before the call gives up: its own wait, once more for each
+/// stop a drag or swipe makes and each target a hover list names, the time a finger holds,
+/// plus room for slow frames: one second for each hover's own frames, and ten for the rest.
+pub fn reply_wait(request: &Request) -> Duration {
+    let (waits, frames) = match request {
+        Request::Drag { frames_at, .. } | Request::Swipe { frames_at, .. } => {
+            (frames_at.len() as u64 + 1, 0)
+        }
+        Request::HoverMany { targets, .. } => (targets.len() as u64, targets.len() as u64),
+        _ => (1, 0),
+    };
+    let max_ms = match request {
+        Request::Scene { max_ms, .. }
+        | Request::Click { max_ms, .. }
+        | Request::Tap { max_ms, .. }
+        | Request::Hold { max_ms, .. }
+        | Request::Swipe { max_ms, .. }
+        | Request::Pinch { max_ms, .. }
+        | Request::Hover { max_ms, .. }
+        | Request::HoverMany { max_ms, .. }
+        | Request::TypeText { max_ms, .. }
+        | Request::PressKey { max_ms, .. }
+        | Request::Scroll { max_ms, .. }
+        | Request::Drag { max_ms, .. }
+        | Request::DropFiles { max_ms, .. }
+        | Request::Changes { max_ms }
+        | Request::WaitFor { max_ms, .. }
+        | Request::Command { max_ms, .. } => *max_ms,
+        Request::Info
+        | Request::Edges { .. }
+        | Request::Find { .. }
+        | Request::SetClipboard { .. }
+        | Request::Resize { .. }
+        | Request::Screenshot { .. }
+        | Request::Log { .. } => 0,
+    };
+    let held = match request {
+        Request::Hold { ms, .. } => *ms,
+        _ => 0,
+    };
+    Duration::from_millis(max_ms * waits + held) + Duration::from_secs(10 + frames)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_headless::protocol::{Observe, Target};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
@@ -328,6 +372,77 @@ mod tests {
         assert_eq!(
             conn.call(&Request::Info, wait).await,
             Err(CallError::Timeout(wait))
+        );
+    }
+
+    #[test]
+    fn the_reply_wait_covers_the_request_wait() {
+        let target = || Target::Point([1.0, 1.0]);
+        let scene = Request::Scene {
+            format: Default::default(),
+            root: None,
+            region: None,
+            min_severity: Default::default(),
+            full: false,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&scene), Duration::from_secs(15));
+        assert_eq!(reply_wait(&Request::Info), Duration::from_secs(10));
+        let drag = Request::Drag {
+            from: target(),
+            to: Target::Point([9.0, 9.0]),
+            frames_at: vec![0.25, 0.5],
+            observe: Observe::Diff,
+            max_ms: 2000,
+        };
+        assert_eq!(
+            reply_wait(&drag),
+            Duration::from_secs(16),
+            "each stop settles too"
+        );
+        let hold = Request::Hold {
+            target: target(),
+            ms: 9000,
+            path: None,
+            observe: Observe::Diff,
+            max_ms: 2000,
+        };
+        assert_eq!(
+            reply_wait(&hold),
+            Duration::from_secs(21),
+            "held, then settled"
+        );
+        let swipe = Request::Swipe {
+            from: target(),
+            to: None,
+            delta: Some([0.0, -300.0]),
+            rest: true,
+            frames_at: vec![0.5],
+            observe: Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&swipe), Duration::from_secs(20), "the stop too");
+        let tap = Request::Tap {
+            target: target(),
+            observe: Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&tap), Duration::from_secs(15));
+        let pinch = Request::Pinch {
+            target: target(),
+            scale: 2.0,
+            observe: Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&pinch), Duration::from_secs(15));
+        let hovers = Request::HoverMany {
+            targets: vec![target(); 4],
+            max_ms: 1500,
+        };
+        assert_eq!(
+            reply_wait(&hovers),
+            Duration::from_secs(20),
+            "each hover settles, with a second for its frames"
         );
     }
 }

@@ -1,22 +1,16 @@
 //! The apps this server started or attached to: their processes, logs, and connections.
 
-use std::collections::BTreeMap;
-use std::fs::{File, Permissions};
-use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui_headless::protocol::{
-    ErrorKind, HEADLESS_ENV, READY_ENV, Ready, Reply, Request, SIZE_ENV, SURFACE_ENV, Surface,
-};
-use tempfile::TempDir;
+use egui_headless::protocol::{ErrorKind, Ready, Reply, Request, Surface};
 
-use crate::client::{CallError, Conn, check_ready};
+use crate::client::{CallError, Conn, check_ready, reply_wait};
+use crate::launch::{Launch, Spec, lock, pid_alive};
 use crate::logs;
 use crate::outcome::{Fail, kind_name, reply_fail};
 
@@ -25,17 +19,6 @@ const TERM_GRACE: Duration = Duration::from_secs(1);
 /// How long an app that closed its connection has to show its exit.
 const EXIT_GRACE: Duration = Duration::from_millis(500);
 const TAIL_LINES: usize = 20;
-
-/// How to launch an app; a second start with the same spec while it builds keeps waiting.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Spec {
-    pub command: String,
-    pub args: Vec<String>,
-    pub cwd: Option<String>,
-    pub env: BTreeMap<String, String>,
-    pub size: Option<[u32; 2]>,
-    pub surface: Option<Surface>,
-}
 
 /// An app's state as `app_list` shows it.
 #[derive(Debug, PartialEq)]
@@ -54,19 +37,6 @@ enum Link {
     Refused(String),
 }
 
-struct Launch {
-    spec: Spec,
-    child: Mutex<Child>,
-    pgid: i32,
-    exit: Mutex<Option<ExitStatus>>,
-    /// Set once a stop sends TERM: the group then gets its grace even after the leader exits.
-    stopping: AtomicBool,
-    /// The app exits when this closes, so a lost server leaves no app behind.
-    stdin: Mutex<Option<ChildStdin>>,
-    dir: TempDir,
-    started: Instant,
-}
-
 pub struct App {
     pub name: String,
     launch: Option<Launch>,
@@ -79,51 +49,6 @@ pub struct App {
     on_surface: AtomicBool,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn signal_group(pgid: i32, signal: i32) {
-    // SAFETY: killpg takes plain integers and touches no memory.
-    unsafe { libc::killpg(pgid, signal) };
-}
-
-/// Whether the leader has exited, seen without reaping it.
-fn leader_exited(pid: i32) -> bool {
-    // SAFETY: an all-zero siginfo_t is valid; waitid writes into it and nothing else.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-    // SAFETY: `info` lives across the call; WNOWAIT leaves the child to be reaped later.
-    let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) };
-    // With WNOHANG and no exit to report, the zeroed record stays zero.
-    rc == 0 && info.si_signo == libc::SIGCHLD
-}
-
-fn group_alive(pgid: i32) -> bool {
-    // SAFETY: killpg with signal 0 only checks that the group exists.
-    let rc = unsafe { libc::killpg(pgid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-fn pid_alive(pid: u32) -> bool {
-    // SAFETY: kill with signal 0 only checks that the process exists.
-    let rc = unsafe { libc::kill(pid as i32, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-fn log_path(dir: &Path, stream: &str) -> PathBuf {
-    dir.join(format!("{stream}.log"))
-}
-
-fn read_chunk(path: &Path, since: Option<u64>) -> std::io::Result<logs::Chunk> {
-    let mut file = File::open(path)?;
-    let start = logs::read_start(file.metadata()?.len(), since);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(logs::READ_CAP).read_to_end(&mut bytes)?;
-    Ok(logs::Chunk::new(&bytes, start, since))
-}
-
 fn read_ready(path: &Path) -> Result<Ready, Fail> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Fail::new("io", format!("cannot read {}: {e}", path.display())))?;
@@ -133,46 +58,6 @@ fn read_ready(path: &Path) -> Result<Ready, Fail> {
             format!("{} is not a ready record: {e}", path.display()),
         )
     })
-}
-
-impl Launch {
-    /// The leader's exit, once seen. Outside a stop, seeing it kills what is left of the
-    /// group before the leader is reaped, while the group id cannot yet be reused.
-    fn exit_status(&self) -> Option<ExitStatus> {
-        let mut exit = lock(&self.exit);
-        if exit.is_some() || !leader_exited(self.pgid) {
-            return *exit;
-        }
-        if !self.stopping.load(Ordering::Relaxed) {
-            signal_group(self.pgid, libc::SIGKILL);
-        }
-        *exit = lock(&self.child).try_wait().ok().flatten();
-        *exit
-    }
-
-    fn is_running(&self) -> bool {
-        self.exit_status().is_none()
-    }
-
-    /// The leader has exited and nothing else in its group runs.
-    fn is_done(&self) -> bool {
-        self.exit_status().is_some() && !group_alive(self.pgid)
-    }
-
-    /// A captured stream from `since` on, or its end, capped; empty when there is none.
-    fn read_log(&self, stream: &str, since: Option<u64>) -> logs::Chunk {
-        read_chunk(&log_path(self.dir.path(), stream), since).unwrap_or_default()
-    }
-}
-
-impl Drop for Launch {
-    /// A backstop: an app dropped from the list while it runs is killed, not left behind.
-    fn drop(&mut self) {
-        if self.is_running() {
-            signal_group(self.pgid, libc::SIGKILL);
-            let _ = lock(&self.child).wait();
-        }
-    }
 }
 
 impl App {
@@ -308,7 +193,7 @@ impl App {
             parts.push(format!("pid {} at {}", ready.pid, ready.addr));
         }
         if let Some(launch) = &self.launch {
-            parts.push(format!("logs {}", launch.dir.path().display()));
+            parts.push(format!("logs {}", launch.folder().display()));
         }
         parts.join("  ")
     }
@@ -425,49 +310,6 @@ fn records_chunk(reply: Reply) -> logs::Chunk {
     }
 }
 
-/// How long a request may take before the call gives up: its own wait, once more for each
-/// stop a drag or swipe makes and each target a hover list names, the time a finger holds,
-/// plus room for slow frames: one second for each hover's own frames, and ten for the rest.
-fn reply_wait(request: &Request) -> Duration {
-    let (waits, frames) = match request {
-        Request::Drag { frames_at, .. } | Request::Swipe { frames_at, .. } => {
-            (frames_at.len() as u64 + 1, 0)
-        }
-        Request::HoverMany { targets, .. } => (targets.len() as u64, targets.len() as u64),
-        _ => (1, 0),
-    };
-    let max_ms = match request {
-        Request::Scene { max_ms, .. }
-        | Request::Click { max_ms, .. }
-        | Request::Tap { max_ms, .. }
-        | Request::Hold { max_ms, .. }
-        | Request::Swipe { max_ms, .. }
-        | Request::Pinch { max_ms, .. }
-        | Request::Hover { max_ms, .. }
-        | Request::HoverMany { max_ms, .. }
-        | Request::TypeText { max_ms, .. }
-        | Request::PressKey { max_ms, .. }
-        | Request::Scroll { max_ms, .. }
-        | Request::Drag { max_ms, .. }
-        | Request::DropFiles { max_ms, .. }
-        | Request::Changes { max_ms }
-        | Request::WaitFor { max_ms, .. }
-        | Request::Command { max_ms, .. } => *max_ms,
-        Request::Info
-        | Request::Edges { .. }
-        | Request::Find { .. }
-        | Request::SetClipboard { .. }
-        | Request::Resize { .. }
-        | Request::Screenshot { .. }
-        | Request::Log { .. } => 0,
-    };
-    let held = match request {
-        Request::Hold { ms, .. } => *ms,
-        _ => 0,
-    };
-    Duration::from_millis(max_ms * waits + held) + Duration::from_secs(10 + frames)
-}
-
 /// A short name for an app: cargo's `--example`, `--bin`, or `-p` value, else the program's.
 pub fn derive_name(command: &str, args: &[String]) -> String {
     let flagged = args
@@ -483,60 +325,9 @@ pub fn derive_name(command: &str, args: &[String]) -> String {
 }
 
 fn spawn(name: String, spec: Spec) -> Result<App, Fail> {
-    let io = |e: std::io::Error| Fail::new("io", e.to_string());
-    // The ready file inside holds the app's token, so no other user may read the folder.
-    let dir = tempfile::Builder::new()
-        .prefix("egui-headless-")
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir()
-        .map_err(io)?;
-    let ready_file = dir.path().join("ready.json");
-    let mut child = command(&spec, dir.path(), &ready_file)
-        .map_err(io)?
-        .spawn()
-        .map_err(|e| {
-            let folder = spec.cwd.iter().map(|cwd| format!(" in {cwd}"));
-            let folder: String = folder.collect();
-            Fail::new(
-                "spawn_failed",
-                format!("cannot run {:?}{folder}: {e}", spec.command),
-            )
-        })?;
-    let launch = Launch {
-        stdin: Mutex::new(child.stdin.take()),
-        pgid: child.id() as i32,
-        child: Mutex::new(child),
-        spec,
-        exit: Mutex::new(None),
-        stopping: AtomicBool::new(false),
-        dir,
-        started: Instant::now(),
-    };
+    let launch = Launch::start(spec)?;
+    let ready_file = launch.ready_file();
     Ok(App::new(name, Some(launch), ready_file, Link::Waiting))
-}
-
-/// The app's command: off screen, in its own process group, its output in `dir`.
-fn command(spec: &Spec, dir: &Path, ready_file: &Path) -> std::io::Result<Command> {
-    let mut command = Command::new(&spec.command);
-    command
-        .args(&spec.args)
-        .envs(&spec.env)
-        .env(HEADLESS_ENV, "1")
-        .env(READY_ENV, ready_file)
-        .stdin(Stdio::piped())
-        .stdout(File::create(log_path(dir, "stdout"))?)
-        .stderr(File::create(log_path(dir, "stderr"))?)
-        .process_group(0);
-    if let Some([w, h]) = spec.size {
-        command.env(SIZE_ENV, format!("{w}x{h}"));
-    }
-    if let Some(surface) = spec.surface {
-        command.env(SURFACE_ENV, surface.name());
-    }
-    if let Some(cwd) = &spec.cwd {
-        command.current_dir(cwd);
-    }
-    Ok(command)
 }
 
 /// Ends launched apps: TERM to each group, a short grace, then KILL to what is left.
@@ -550,13 +341,11 @@ async fn terminate(apps: &[&App]) {
         app.stopped.store(true, Ordering::Relaxed);
     }
     for launch in &running {
-        launch.stopping.store(true, Ordering::Relaxed);
-        lock(&launch.stdin).take();
-        signal_group(launch.pgid, libc::SIGTERM);
+        launch.end();
     }
     await_exit(&running).await;
     for launch in running.iter().filter(|l| !l.is_done()) {
-        signal_group(launch.pgid, libc::SIGKILL);
+        launch.kill();
     }
     await_exit(&running).await;
 }
@@ -711,7 +500,7 @@ impl Apps {
         terminate(&all.iter().map(Arc::as_ref).collect::<Vec<_>>()).await;
         // A start still waiting on an app holds its folder past this list.
         for launch in all.iter().filter_map(|app| app.launch.as_ref()) {
-            let _ = std::fs::remove_dir_all(launch.dir.path());
+            let _ = std::fs::remove_dir_all(launch.folder());
         }
     }
 
@@ -897,25 +686,13 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_missing_folder_is_named_when_a_start_fails() {
-        let spec = Spec {
-            command: "true".into(),
-            cwd: Some("/no/such/folder".into()),
-            ..Default::default()
-        };
-        let fail = spawn("a".into(), spec).err().expect("must fail");
-        assert_eq!(fail.kind, "spawn_failed");
-        assert!(fail.text.contains("/no/such/folder"), "{}", fail.text);
-    }
-
     #[tokio::test]
     async fn stopping_every_app_removes_a_log_folder_still_in_use() {
         let apps = Apps::default();
         let app = Arc::new(shell("sleep 30"));
         apps.put(app.clone()).await;
         apps.stop_all().await;
-        assert!(!app.launch.as_ref().expect("launch").dir.path().exists());
+        assert!(!app.launch.as_ref().expect("launch").folder().exists());
     }
 
     #[test]
@@ -932,88 +709,6 @@ mod tests {
             "todo"
         );
         assert_eq!(derive_name("/usr/local/bin/my-app", &[]), "my-app");
-    }
-
-    #[test]
-    fn the_reply_wait_covers_the_request_wait() {
-        let scene = Request::Scene {
-            format: Default::default(),
-            root: None,
-            region: None,
-            min_severity: Default::default(),
-            full: false,
-            max_ms: 5000,
-        };
-        assert_eq!(reply_wait(&scene), Duration::from_secs(15));
-        assert_eq!(reply_wait(&Request::Info), Duration::from_secs(10));
-        let drag = Request::Drag {
-            from: egui_headless::protocol::Target::Point([1.0, 1.0]),
-            to: egui_headless::protocol::Target::Point([9.0, 9.0]),
-            frames_at: vec![0.25, 0.5],
-            observe: egui_headless::protocol::Observe::Diff,
-            max_ms: 2000,
-        };
-        assert_eq!(
-            reply_wait(&drag),
-            Duration::from_secs(16),
-            "each stop settles too"
-        );
-        let target = || egui_headless::protocol::Target::Point([1.0, 1.0]);
-        let hold = Request::Hold {
-            target: target(),
-            ms: 9000,
-            path: None,
-            observe: egui_headless::protocol::Observe::Diff,
-            max_ms: 2000,
-        };
-        assert_eq!(
-            reply_wait(&hold),
-            Duration::from_secs(21),
-            "held, then settled"
-        );
-        let swipe = Request::Swipe {
-            from: target(),
-            to: None,
-            delta: Some([0.0, -300.0]),
-            rest: true,
-            frames_at: vec![0.5],
-            observe: egui_headless::protocol::Observe::Diff,
-            max_ms: 5000,
-        };
-        assert_eq!(reply_wait(&swipe), Duration::from_secs(20), "the stop too");
-        let tap = Request::Tap {
-            target: target(),
-            observe: egui_headless::protocol::Observe::Diff,
-            max_ms: 5000,
-        };
-        assert_eq!(reply_wait(&tap), Duration::from_secs(15));
-        let pinch = Request::Pinch {
-            target: target(),
-            scale: 2.0,
-            observe: egui_headless::protocol::Observe::Diff,
-            max_ms: 5000,
-        };
-        assert_eq!(reply_wait(&pinch), Duration::from_secs(15));
-        let hovers = Request::HoverMany {
-            targets: vec![egui_headless::protocol::Target::Point([1.0, 1.0]); 4],
-            max_ms: 1500,
-        };
-        assert_eq!(
-            reply_wait(&hovers),
-            Duration::from_secs(20),
-            "each hover settles, with a second for its frames"
-        );
-    }
-
-    #[test]
-    fn the_log_folder_is_the_owners_alone() {
-        let app = shell("exit 0");
-        let launch = app.launch.as_ref().expect("launch");
-        let mode = std::fs::metadata(launch.dir.path())
-            .expect("dir")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "mode {mode:o}");
     }
 
     /// An attached app whose pid is this test process, so it reads as alive.
@@ -1041,18 +736,6 @@ mod tests {
         assert!(!fail.text.contains("retry"), "{}", fail.text);
     }
 
-    #[test]
-    fn the_leader_exit_is_seen_before_it_is_reaped() {
-        let app = shell("exit 0");
-        let launch = app.launch.as_ref().expect("launch");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !leader_exited(launch.pgid) && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        assert!(leader_exited(launch.pgid), "still unseen after its exit");
-        assert!(launch.exit_status().is_some(), "left to reap");
-    }
-
     #[tokio::test]
     async fn a_stop_gives_the_group_its_grace_when_the_leader_exits_first() {
         let dir = tempfile::tempdir().expect("dir");
@@ -1071,7 +754,7 @@ wait"#;
         tokio::time::sleep(Duration::from_millis(300)).await;
         terminate(&[&app]).await;
         assert!(mark.exists(), "the child was killed inside its grace");
-        assert!(!group_alive(app.launch.as_ref().expect("launch").pgid));
+        assert!(app.launch.as_ref().expect("launch").is_done());
     }
 
     #[test]

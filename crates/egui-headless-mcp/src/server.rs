@@ -15,10 +15,12 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router
 
 use crate::apps::Apps;
 use crate::args::*;
+use crate::batch::{BatchArgs, batch_read, batch_requests};
 use crate::outcome::{
     After, Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail,
     text_result, with_lines_ahead,
 };
+use crate::schema::{check_names, slim_schema};
 
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
 once to learn refs like w3f9ak2, then act by ref. For a phone or tablet give app_start its surface, then \
