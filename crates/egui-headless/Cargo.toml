@@ -76,6 +76,10 @@ name = "bars"
 required-features = ["runner"]
 
 [[test]]
+name = "names"
+required-features = ["runner"]
+
+[[test]]
 name = "perf"
 required-features = ["runner"]
 

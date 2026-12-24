@@ -7,6 +7,7 @@ mod flags;
 mod focus;
 mod formats;
 mod lists;
+mod names;
 mod paint;
 mod refs;
 mod tooltips;

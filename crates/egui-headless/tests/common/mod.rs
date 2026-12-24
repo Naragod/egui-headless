@@ -9,6 +9,7 @@ pub mod bars_app;
 #[path = "../../examples/demo.rs"]
 pub mod demo;
 pub mod edge;
+pub mod names_app;
 pub mod probe;
 pub mod touch_page;
 
@@ -45,6 +46,7 @@ pub fn run_child() {
         "probe" => probe::main(),
         "edge" => edge::main(),
         "bars" => bars_app::main(),
+        "names" => names_app::main(),
         other => panic!("no test app named {other}"),
     };
     // `run` comes back only when the app could not start.
