@@ -748,7 +748,7 @@ impl Apps {
                     app.tail()
                 ),
             )),
-            State::Exited(_) | State::Panicked(_) => Err(app.gone_fail()),
+            State::Exited(_) | State::Panicked(_) => Err(end_and_fail(&app).await),
         }
     }
 
@@ -772,6 +772,12 @@ impl Apps {
     }
 }
 
+/// Why an app is gone. A refused one still runs, and nothing will talk to it, so it ends here.
+async fn end_and_fail(app: &App) -> Fail {
+    terminate(&[app]).await;
+    app.gone_fail()
+}
+
 /// Polls until the app answers, exits, or `wait` passes.
 async fn await_ready(app: &App, wait: Duration) -> Result<String, Fail> {
     let deadline = Instant::now() + wait;
@@ -780,11 +786,7 @@ async fn await_ready(app: &App, wait: Duration) -> Result<String, Fail> {
             State::Ready | State::Blocked => return ready_text(app).await,
             State::Building if Instant::now() >= deadline => return Ok(building_text(app)),
             State::Building => tokio::time::sleep(POLL).await,
-            State::Exited(_) | State::Panicked(_) => {
-                // A refused app still runs; nothing will talk to it.
-                terminate(&[app]).await;
-                return Err(app.gone_fail());
-            }
+            State::Exited(_) | State::Panicked(_) => return Err(end_and_fail(app).await),
         }
     }
 }
