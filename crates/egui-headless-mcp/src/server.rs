@@ -23,11 +23,10 @@ use crate::outcome::{
 const INSTRUCTIONS: &str = "Test an egui app with no window; the screen reads as text. app_start, then ui_scene \
 once to learn refs like w3f9ak2, then act by ref. For a phone or tablet give app_start its surface, then \
 ui_tap, not ui_click. Each act returns a diff since your last read: + new, - gone, \
-~ changed, ! new flag. A diff longer than the whole scene comes back as a summary; read ui_scene for its rows.
+~ changed, ! new flag. Put a run of steps in one ui_batch (a Tab walk, fill and submit, open, check, close) for one diff.
 Shared arguments: app (default the last started); ref from a read, or x and y in points; region: [x, y, \
 width, height] in points; root: a ref, read it and what it holds; observe: diff (default), none, or scene; max_ms, the wait (default 1500, at most 60000).
-Save turns: put a run of steps in one ui_batch (a Tab walk, fill and submit, open, check, close) for one diff. \
-Read with ui_find, or ui_scene with root or region, before a whole ui_scene. A ui_screenshot costs about 1,300 \
+A diff longer than the whole scene comes back as a summary; read ui_scene for its rows. Save turns: read with ui_find, or ui_scene with root or region, before a whole ui_scene. A ui_screenshot costs about 1,300 \
 tokens at 1280x780: take one for color, icons, chart shapes, or a final proof, never for words the scene gives. \
 app_stop when done.";
 

@@ -383,6 +383,12 @@ fn lists_every_tool_with_a_schema_and_an_example() {
     assert!(size < 9_500, "tools/list is {size} bytes");
     let instructions = mcp.init["instructions"].as_str().expect("instructions");
     assert!(instructions.len() < 1_000, "{instructions}");
+    // Some clients keep the first 512 characters alone, so they must be enough to work by.
+    let start = instructions.lines().next().expect("a first paragraph");
+    assert!(start.len() <= 512, "{} characters: {start}", start.len());
+    for word in ["app_start", "ui_scene", "ui_tap", "ui_batch"] {
+        assert!(start.contains(word), "no {word} in: {start}");
+    }
     for waste in [
         r#""default":null"#,
         r#""null""#,
