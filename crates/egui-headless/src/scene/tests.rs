@@ -551,8 +551,9 @@ fn missing_glyph_fires_on_a_character_the_fonts_lack() {
     let flags = kinds(&s, "MISSING_GLYPH");
     assert_eq!(flags.len(), 1, "{flags:?}");
     assert!(flags[0].1.contains("U+D55C"), "{}", flags[0].1);
+    // The mark after the letter picks its style and draws nothing.
     let plain = scene(|ui| {
-        ui.label("Name: Café");
+        ui.label("Name: Café\u{fe0f}");
     });
     assert!(
         kinds(&plain, "MISSING_GLYPH").is_empty(),
@@ -2108,6 +2109,48 @@ fn app_text_stays_on_one_line_in_flags_and_cells() {
 }
 
 #[test]
+fn a_window_title_adds_no_cell_or_line_to_a_table() {
+    let s = scene(|ui| {
+        Window::new("Tax\t2026\nfinal").show(ui.ctx(), |ui| ui.label("Paid"));
+    });
+    let table = write(&s, Format::Table, &Filter::default());
+    let row = table
+        .lines()
+        .find(|l| l.contains("\tPaid\t"))
+        .expect("a row");
+    assert!(row.ends_with("\tTax\\t2026\\nfinal"), "{table}");
+}
+
+#[test]
+fn a_line_separator_prints_escaped_and_direction_marks_drop() {
+    let s = scene(|ui| {
+        ui.label("Pay\u{2028}now \u{202e}abc\u{2069}");
+    });
+    let text = rows(&s);
+    assert!(text.contains("\"Pay\\u{2028}now abc\""), "{text}");
+}
+
+#[test]
+fn a_box_a_hair_past_the_edge_prints_no_minus_zero() {
+    let s = scene(|ui| {
+        ui.put(at(-0.3, -0.3, 60.0, 20.0), Button::new("Save"));
+    });
+    let text = rows(&s);
+    assert!(text.contains("y0 | ") && text.contains(" @0-60"), "{text}");
+}
+
+#[test]
+fn a_move_under_half_a_point_each_way_is_no_move() {
+    let before = export_at(20.0);
+    let mut after = before.clone();
+    for w in &mut after.widgets {
+        w.rect = w.rect.translate(vec2(0.4, 0.4));
+    }
+    assert!(diff(&before, &after).contains("no changes"));
+    assert!(!rows_differ(&before, &after));
+}
+
+#[test]
 fn table_lists_full_boxes() {
     let s = export_at(20.0);
     let text = write(&s, Format::Table, &Filter::default());
@@ -2176,6 +2219,32 @@ fn long_words_cut_in_view_and_match_whole() {
             "full prints the words whole: {whole}"
         );
     }
+}
+
+#[test]
+fn root_reads_one_of_two_windows_with_the_same_title() {
+    let s = scene(|ui| {
+        for (i, words) in ["First", "Second"].into_iter().enumerate() {
+            Window::new("Card")
+                .id(egui::Id::unique(words))
+                .fixed_pos(pos2(10.0, 20.0 + 140.0 * i as f32))
+                .show(ui.ctx(), |ui| ui.label(words));
+        }
+    });
+    let first = s.widgets.iter().find(|w| w.name == "First").expect("words");
+    let card = s
+        .widgets
+        .iter()
+        .find(|w| w.is_window() && w.layer == first.layer)
+        .expect("its window");
+    let text = rows_in(
+        &s,
+        Filter {
+            root: Some(card.r#ref.clone()),
+            ..Filter::default()
+        },
+    );
+    assert!(text.contains("First") && !text.contains("Second"), "{text}");
 }
 
 #[test]
@@ -3181,6 +3250,8 @@ fn a_summary_row_is_cut_at_a_cell() {
         cut.len() < 210 && cut.ends_with(r#""Twelve chars" …"#),
         "{cut}"
     );
+    let one = write::cut_row(format!("y8 | label \"{}\"", "word ".repeat(60)));
+    assert!(one.starts_with("y8 | label \"word word"), "{one}");
 }
 
 // ---- tooltips ----
@@ -3426,6 +3497,21 @@ fn edges_list_shared_lines_and_call_out_a_near_miss() {
         !part.contains("Rent") && !part.contains("near miss"),
         "{part}"
     );
+}
+
+#[test]
+fn edges_count_an_outlined_control_once() {
+    let s = scene(|ui| {
+        for y in [20.0, 60.0] {
+            ui.put(at(20.0, y, 80.0, 24.0), Button::new("Pay"));
+            let outline = egui::Stroke::new(1.0, Color32::BLACK);
+            let kind = egui::StrokeKind::Inside;
+            ui.painter()
+                .rect_stroke(at(20.0, y, 80.0, 24.0), 0.0, outline, kind);
+        }
+    });
+    let text = edges(&s, &Filter::default());
+    assert!(text.contains("left x20: 2 boxes"), "{text}");
 }
 
 #[test]
