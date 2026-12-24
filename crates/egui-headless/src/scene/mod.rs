@@ -23,8 +23,7 @@ mod write;
 pub use capture::{
     FrameCapture, GlyphCheck, paint_layers, scroll_areas, track_layers, widget_rects,
 };
-pub(crate) use cover::over;
-pub use cover::{Cover, CoverKind};
+pub use cover::{Cover, CoverKind, keyboard_moved};
 pub use diff::{diff, hover_card, key_diff, reads_differ, rows_differ};
 pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
@@ -70,6 +69,8 @@ pub struct Widget {
     /// Shown, yet mostly under later paint, like page text under a window, or under a layer
     /// that takes the pointer there, like a modal or a pop-up's backdrop.
     pub covered: bool,
+    /// What of the device takes every point an act would try on it.
+    pub under: Option<CoverKind>,
     /// On screen, yet no shape is drawn inside its box, like a control faded out until its
     /// row is hovered, or a box laid over a row only to take its clicks.
     pub unpainted: bool,
@@ -227,6 +228,8 @@ pub struct Header {
     pub zoom: Option<f32>,
     /// What the run tests, like `phone`, when it named one.
     pub surface: Option<&'static str>,
+    /// The device's bars, and whether the app is told of them.
+    pub bars: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -246,6 +249,8 @@ pub struct Scene {
     pub tooltips: Vec<Tooltip>,
     /// Where the pointer rests over the window, when it does.
     pub hover: Option<Pos2>,
+    /// What the device lays over the window, the one that takes a touch first.
+    pub covers: Vec<Cover>,
     pub flags: Vec<Flag>,
 }
 
@@ -275,6 +280,7 @@ pub fn build_with(frame: &FrameCapture, book: &mut RefBook) -> Scene {
     let mut scene = model::build(frame);
     refs::assign(&mut scene.widgets, book);
     scene.hover = frame.hover;
+    scene.covers.clone_from(&frame.covers);
     scene.tooltips = tooltip::read(&scene, &frame.tooltips);
     let shares = flags::covered_shares(&scene);
     let caught = flags::caught_shares(&scene);
@@ -293,6 +299,7 @@ pub fn build_with(frame: &FrameCapture, book: &mut RefBook) -> Scene {
         w.covered = *share > COVERED_READ
             || catch.is_some_and(|(_, c)| c > COVERED_READ)
             || block.is_some_and(|b| b.share > COVERED_READ);
+        w.under = cover::under(&scene.covers, w);
     }
     scene.flags = flags::all(&scene, &shares, &caught, &blocked);
     scene
@@ -337,6 +344,7 @@ impl Widget {
             pane: None,
             layer: None,
             covered: false,
+            under: None,
             unpainted: false,
             hit_order: None,
             named_id: false,

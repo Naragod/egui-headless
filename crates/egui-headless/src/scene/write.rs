@@ -1,8 +1,9 @@
 //! The scene as text: `rows` (default), `table`, `find`, and `diff`.
 
+use super::cover::keyboard_words;
 use super::refs::{ROW_BAND, TALL};
 use super::words::{holds_words, words, words_in};
-use super::{Filter, Flag, Scene, Viewport, Widget, tooltip};
+use super::{CoverKind, Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::Format;
 use ahash::AHashSet as HashSet;
 use egui::{LayerId, Rect};
@@ -140,15 +141,15 @@ pub(super) fn header(s: &Scene, seen: bool) -> String {
         .unwrap_or_default();
     let mut parts = vec![format!("scene {}", h.number)];
     parts.extend(h.surface.map(str::to_owned));
-    parts.extend([
-        format!(
-            "{}{} @{}x{zoom}",
-            size_text(s.size, "pt"),
-            pixels(s),
-            number(s.pixels_per_point)
-        ),
-        motion(s),
-    ]);
+    parts.extend([format!(
+        "{}{} @{}x{zoom}",
+        size_text(s.size, "pt"),
+        pixels(s),
+        number(s.pixels_per_point)
+    )]);
+    parts.extend(h.bars.clone());
+    parts.extend(keyboard_words(s).map(|place| format!("keyboard {place}")));
+    parts.push(motion(s));
     if focused(s).is_some() {
         parts.push(focus_line(s));
     }
@@ -184,6 +185,7 @@ pub(super) fn focus_words(s: &Scene) -> String {
         (true, None) => Some("hidden".to_owned()),
         (false, _) if w.unpainted => Some("unpainted".to_owned()),
         (false, _) if w.covered => Some("covered".to_owned()),
+        (false, _) if w.under.is_some() => w.under.map(|c| c.state().to_owned()),
         (false, _) => None,
     };
     let place = place.map(|p| format!(" ({p})")).unwrap_or_default();
@@ -327,7 +329,7 @@ fn state_part(w: &Widget, mark_hidden: bool) -> String {
 }
 
 /// The widget's states, plus what the view knows: cut words, hidden, partly scrolled out,
-/// covered.
+/// covered, under a bar or the keyboard.
 fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
     let mut state: Vec<&str> = w.state.split(',').filter(|s| !s.is_empty()).collect();
     if w.elided.is_some() {
@@ -345,6 +347,7 @@ fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
     if w.covered {
         state.push("covered");
     }
+    state.extend(w.under.map(CoverKind::state));
     if w.faded {
         state.push("faded");
     }

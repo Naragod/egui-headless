@@ -508,6 +508,7 @@ fn header_carries_what_the_runner_knows() {
         seen_since_last: vec!["Added: Pay rent".into()],
         zoom: None,
         surface: None,
+        bars: None,
     };
     let head = rows(&s).lines().next().unwrap_or_default().to_owned();
     assert_eq!(

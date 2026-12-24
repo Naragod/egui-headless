@@ -583,10 +583,10 @@ impl<A: eframe::App> Runner<A> {
         match observe {
             Observe::None => {
                 let s = self.numbered(settled);
-                let text = match focus {
-                    true => format!("{} · {}", status(&s), scene::focus_line(&s)),
-                    false => status(&s),
-                };
+                let keyboard = scene::keyboard_moved(&self.last_read, &s);
+                let focus = focus.then(|| scene::focus_line(&s));
+                let parts = [Some(status(&s)), keyboard, focus];
+                let text = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 read_reply(id, text, &s)
             }
             Observe::Diff => {

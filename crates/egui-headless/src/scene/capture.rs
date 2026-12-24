@@ -1,6 +1,6 @@
 //! One frame as egui gave it: its shapes, tree, boxes, and layers, ready to build a scene from.
 
-use super::{PointerLayers, TooltipLayer, pointer_layers, tooltip_layers};
+use super::{Cover, PointerLayers, TooltipLayer, pointer_layers, tooltip_layers};
 use egui::epaint::ClippedShape;
 use egui::{Color32, FontFamily, Pos2, Rect, Vec2};
 use std::sync::Arc;
@@ -68,6 +68,8 @@ pub struct FrameCapture {
     pub tooltips: Vec<TooltipLayer>,
     /// Where the pointer rests over the window, from `Context::pointer_hover_pos`.
     pub hover: Option<Pos2>,
+    /// What the device lays over the window, the one that takes a touch first.
+    pub covers: Vec<Cover>,
 }
 
 impl FrameCapture {
@@ -87,6 +89,7 @@ impl FrameCapture {
             pointer: pointer_layers(ctx),
             tooltips: tooltip_layers(ctx),
             hover: ctx.pointer_hover_pos(),
+            covers: Vec::new(),
         }
     }
 

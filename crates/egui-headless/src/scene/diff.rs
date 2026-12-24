@@ -1,5 +1,6 @@
 //! What changed between two scenes, as lines or as a summary.
 
+use super::cover::keyboard_moved;
 use super::words::words;
 use super::write::{
     CELL_GAP, flag_line, flag_lines, focus_words, motion, place, quoted_list, row_groups, row_line,
@@ -45,9 +46,12 @@ pub fn rows_differ(before: &Scene, after: &Scene) -> bool {
     !widget_changes(before, after).lines.is_empty()
 }
 
-/// Whether a diff from `before` to `after` would have a widget row or a new flag to print.
+/// Whether a diff from `before` to `after` would have a widget row, a new flag, or a keyboard
+/// that moved to print.
 pub fn reads_differ(before: &Scene, after: &Scene) -> bool {
-    rows_differ(before, after) || !fresh_flags(before, after).is_empty()
+    rows_differ(before, after)
+        || keyboard_moved(before, after).is_some()
+        || !fresh_flags(before, after).is_empty()
 }
 
 /// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
@@ -84,9 +88,9 @@ fn diff_with(before: &Scene, after: &Scene, always_focus: bool) -> String {
     }
 }
 
-/// The cursor, copied text, opened link, focus, and seen words lines of a diff.
+/// The keyboard, cursor, copied text, opened link, focus, and seen words lines of a diff.
 fn diff_notes(before: &Scene, after: &Scene, always_focus: bool) -> Vec<String> {
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = keyboard_moved(before, after).into_iter().collect();
     if before.header.cursor != after.header.cursor {
         notes.push(format!(
             "cursor {} (was {})",

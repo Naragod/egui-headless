@@ -4,6 +4,7 @@
 use super::Runner;
 use crate::protocol::{Reply, Surface};
 use crate::scene::{self, Header, Scene, Widget};
+use crate::surface;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 
@@ -131,7 +132,21 @@ impl<A: eframe::App> Runner<A> {
             seen_since_last: gone_between(&self.seen_since_read, s, &self.last_read),
             zoom: Some(self.ctx.zoom_factor()).filter(|z| *z != 1.0),
             surface: self.surface.map(Surface::name),
+            bars: self.bars_words(),
         }
+    }
+
+    /// The device's bars, and whether the app is told of them, as a header says it.
+    fn bars_words(&self) -> Option<String> {
+        surface::screen(self.surface)?;
+        let Some(bars) = self.bars() else {
+            return Some("bars none".to_owned());
+        };
+        let told = match self.safe_area.told {
+            true => "app told",
+            false => "app not told",
+        };
+        Some(format!("{}, {told}", bars.words(self.ctx.zoom_factor())))
     }
 
     fn remember_refs(&mut self, s: &Scene) {

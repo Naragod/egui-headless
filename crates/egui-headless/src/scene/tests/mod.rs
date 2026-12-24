@@ -1,5 +1,6 @@
 //! Tests of the whole scene, by what they read.
 
+mod covers;
 mod edges;
 mod find;
 mod flags;

@@ -116,6 +116,14 @@ impl<A: eframe::App> Runner<A> {
         Rect::from_min_size(Pos2::ZERO, self.size / self.ctx.zoom_factor())
     }
 
+    /// What the device lay over the window on the last frame, in the app's points.
+    fn covers(&self) -> Vec<scene::Cover> {
+        let (window, zoom) = (self.ctx.viewport_rect(), self.ctx.zoom_factor());
+        self.bars().map_or_else(Vec::new, |bars| {
+            bars.covers(window, zoom, self.keyboard.is_up())
+        })
+    }
+
     /// What the app is told to keep clear of, when it asks to be told.
     fn insets(&self) -> Option<egui::SafeAreaInsets> {
         let bars = self.bars().filter(|_| self.safe_area.told)?;
@@ -229,6 +237,7 @@ impl<A: eframe::App> Runner<A> {
             pointer: scene::pointer_layers(&self.ctx),
             tooltips: scene::tooltip_layers(&self.ctx),
             hover: self.ctx.pointer_hover_pos(),
+            covers: self.covers(),
         };
         let scene = scene::build_with(&capture, &mut self.book);
         out.shapes = capture.shapes;

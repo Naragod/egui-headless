@@ -1,6 +1,15 @@
-//! What a device lays over the app's window: its bars, and its keyboard while it is up.
+//! What a device lays over the app's window: its bars, and its keyboard while it is up. Which
+//! widgets lie under them, and the flag that names those.
 
+use super::flags::{Kind, flag};
+use super::pointer::aim_points;
+use super::write::row_groups;
+use super::{Flag, Scene, Viewport, Widget, called};
+use crate::protocol::Severity;
 use egui::{Pos2, Rect};
+
+/// The most widgets a flag names before it counts the rest.
+const NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverKind {
@@ -15,6 +24,15 @@ impl CoverKind {
             Self::Keyboard => "keyboard",
             Self::StatusBar => "status bar",
             Self::ButtonBar => "button bar",
+        }
+    }
+
+    /// The state of a widget that lies under it.
+    pub(super) const fn state(self) -> &'static str {
+        match self {
+            Self::Keyboard => "under keyboard",
+            Self::StatusBar => "under status bar",
+            Self::ButtonBar => "under button bar",
         }
     }
 }
@@ -36,11 +54,162 @@ impl Cover {
         let below = self.kind == CoverKind::StatusBar && at.y >= self.rect.max.y;
         self.rect.contains(at) && !below
     }
+
+    /// The button bar of a phone on its side stands along the right edge.
+    fn is_upright(&self) -> bool {
+        self.rect.height() > self.rect.width()
+    }
+
+    /// The part of `area` on the free side of it; not positive when there is none.
+    fn free_of(&self, area: Rect) -> Rect {
+        match self.kind {
+            CoverKind::StatusBar => area.with_min_y(area.min.y.max(self.rect.max.y)),
+            CoverKind::ButtonBar if self.is_upright() => {
+                area.with_max_x(area.max.x.min(self.rect.min.x))
+            }
+            _ => area.with_max_y(area.max.y.min(self.rect.min.y)),
+        }
+    }
+
+    /// Whether scrolling `v` to one of its ends brings `row` clear of it, into view.
+    fn clears(&self, v: &Viewport, row: Rect) -> bool {
+        let free = self.free_of(v.rect);
+        match self.kind {
+            CoverKind::StatusBar => {
+                let down = v.rect.min.y - v.content.min.y;
+                v.vertical && free.height() >= row.height() && row.min.y + down >= free.min.y
+            }
+            CoverKind::ButtonBar if self.is_upright() => {
+                let left = v.rect.max.x - v.content.max.x;
+                v.horizontal && free.width() >= row.width() && row.max.x + left <= free.max.x
+            }
+            _ => {
+                let up = v.rect.max.y - v.content.max.y;
+                v.vertical && free.height() >= row.height() && row.max.y + up <= free.max.y
+            }
+        }
+    }
 }
 
 /// The first of `covers` that takes a touch at `at`.
 pub(crate) fn over(covers: &[Cover], at: Pos2) -> Option<&Cover> {
     covers.iter().find(|c| c.holds(at))
+}
+
+/// What `w` lies under, when a cover takes every point an act would try on it.
+pub(super) fn under(covers: &[Cover], w: &Widget) -> Option<CoverKind> {
+    if w.hidden || w.unpainted || !w.shown.is_positive() {
+        return None;
+    }
+    // The middle first: it is the first point tried, and most widgets are clear there.
+    let cover = over(covers, w.shown.center())?;
+    let taken = |at: &Pos2| over(covers, *at).is_some();
+    aim_points(w.shown).iter().all(taken).then_some(cover.kind)
+}
+
+fn keyboard(s: &Scene) -> Option<&Cover> {
+    s.covers.iter().find(|c| c.kind == CoverKind::Keyboard)
+}
+
+/// Where the keyboard starts, like `from y438`, while it is up.
+pub(super) fn keyboard_words(s: &Scene) -> Option<String> {
+    let cover = keyboard(s)?;
+    let guessed = match cover.read {
+        true => "",
+        false => "guessed ",
+    };
+    Some(format!("{guessed}from y{:.0}", cover.rect.min.y))
+}
+
+/// Which way the keyboard went between two scenes, and how many rows it lies over now.
+pub fn keyboard_moved(before: &Scene, after: &Scene) -> Option<String> {
+    match (keyboard(before), keyboard_words(after)) {
+        (Some(_), None) => Some("keyboard down".to_owned()),
+        (None, Some(place)) => Some(format!("keyboard up {place}{}", rows_under(after))),
+        _ => None,
+    }
+}
+
+fn rows_under(s: &Scene) -> String {
+    let lies = |w: &&Widget| w.under == Some(CoverKind::Keyboard);
+    let widgets: Vec<&Widget> = s.widgets.iter().filter(lies).collect();
+    match row_groups(&widgets).len() {
+        0 => String::new(),
+        1 => ", over 1 row".to_owned(),
+        n => format!(", over {n} rows"),
+    }
+}
+
+/// One flag for each cover that lies over what the reader would act on, or over words under
+/// the status bar. A row a scroll brings clear is no fault.
+pub(super) fn under_bars(s: &Scene) -> Vec<Flag> {
+    s.covers.iter().filter_map(|c| covers_flag(s, c)).collect()
+}
+
+fn covers_flag(s: &Scene, cover: &Cover) -> Option<Flag> {
+    let lost: Vec<&Widget> = s.widgets.iter().filter(|w| is_lost(s, w, cover)).collect();
+    if lost.is_empty() {
+        return None;
+    }
+    let what = match (cover.kind, lost.len()) {
+        (CoverKind::StatusBar, 1) => "1 row".to_owned(),
+        (CoverKind::StatusBar, n) => format!("{n} rows"),
+        (_, 1) => "1 control".to_owned(),
+        (_, n) => format!("{n} controls"),
+    };
+    let name = |w: &&Widget| match is_control(w) {
+        true => format!("{} {}", w.r#ref, called(w)),
+        false => called(w),
+    };
+    let names: Vec<String> = lost.iter().take(NAMED).map(name).collect();
+    let more = match lost.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let way_out = match cover.kind {
+        CoverKind::Keyboard => "Press BrowserBack to close it, or scroll",
+        _ => "Scroll it clear, or keep the page out from under it",
+    };
+    Some(flag(
+        Severity::Note,
+        Kind::UnderBars,
+        format!(
+            "{} covers {what}: {}{more}. {way_out}",
+            cover.kind.name(),
+            names.join(", ")
+        ),
+        lost.iter().map(|w| w.r#ref.clone()).collect(),
+    ))
+}
+
+/// Whether the reader loses `w` to `cover`. The field being typed in always counts, though
+/// the page scrolled or cut it out of view under there.
+fn is_lost(s: &Scene, w: &Widget, cover: &Cover) -> bool {
+    let lies = w.under == Some(cover.kind);
+    if w.is_text_input() && w.has_state("focused") {
+        return lies || (w.hidden && cover.rect.contains_rect(w.rect));
+    }
+    let words = cover.kind == CoverKind::StatusBar && !w.name.is_empty();
+    lies && !w.covered && (is_control(w) || words) && !can_clear(s, w, cover)
+}
+
+fn is_control(w: &Widget) -> bool {
+    let acts = w.clickable || w.is_text_input() || w.is_disabled();
+    acts && !w.is_scrollbar() && !w.is_window()
+}
+
+/// Whether a scroll brings `w` clear of `cover`: of the scroll area it sits in, or of one that
+/// holds that one.
+fn can_clear(s: &Scene, w: &Widget, cover: &Cover) -> bool {
+    let Some(inner) = w.viewport.map(|i| &s.viewports[i]) else {
+        return false;
+    };
+    let holds = |v: &&Viewport| {
+        std::ptr::eq(*v, inner)
+            || (v.container == inner.container && v.content.contains_rect(inner.rect))
+    };
+    let around = s.viewports.iter().filter(holds);
+    around.into_iter().any(|v| cover.clears(v, w.rect))
 }
 
 #[cfg(test)]

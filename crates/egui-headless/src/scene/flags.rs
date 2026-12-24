@@ -6,7 +6,7 @@ use super::words::words;
 use super::write::place;
 use super::{
     Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Tooltip, Widget, align,
-    tooltip,
+    cover, tooltip,
 };
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect};
@@ -42,6 +42,7 @@ pub fn all(
     out.extend(blocked_flags(s, shares, blocked));
     out.extend(placeholder(s));
     out.extend(hover_wall(s));
+    out.extend(cover::under_bars(s));
     out
 }
 
@@ -59,6 +60,7 @@ pub(super) enum Kind {
     Covered,
     Placeholder,
     HoverWall,
+    UnderBars,
 }
 
 impl Kind {
@@ -76,6 +78,7 @@ impl Kind {
             Self::Covered => "COVERED",
             Self::Placeholder => "PLACEHOLDER",
             Self::HoverWall => "HOVER_WALL",
+            Self::UnderBars => "UNDER_BARS",
         }
     }
 }
