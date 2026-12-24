@@ -68,6 +68,13 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
+    /// Whether a frame of this run showed the words.
+    pub(super) fn has_seen(&self, text: &str) -> bool {
+        let since = self.seen_since_read.values().map(|w| &w.name);
+        let mut seen = since.chain(&self.seen_before);
+        seen.any(|name| scene::holds_whole(name, text))
+    }
+
     /// The latest frame as a numbered read with its header. It moves nothing diffs run from,
     /// so a status leaves the next diff whole.
     pub(super) fn numbered(&mut self, settled: bool) -> Scene {
@@ -86,6 +93,11 @@ impl<A: eframe::App> Runner<A> {
         let taken = self.handovers.len() - 1;
         let handover = &mut self.handovers[taken];
         handover.seen = std::mem::take(&mut self.seen_since_read);
+        if self.seen_before.len() > KNOWN_REFS {
+            self.seen_before.clear();
+        }
+        let names = handover.seen.values().map(|w| w.name.clone());
+        self.seen_before.extend(names);
         handover.copied = self.copied.take();
         handover.opened_link = self.opened_link.take();
         (&handover.before, s)

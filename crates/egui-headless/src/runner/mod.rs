@@ -91,6 +91,8 @@ pub(crate) struct Runner<A> {
     /// Widgets shown since the last whole read, by where they sat, to catch a toast between
     /// reads. A label that changes words in place stays one entry.
     seen_since_read: HashMap<u64, Seen>,
+    /// The words of widgets shown before the last whole read.
+    seen_before: HashSet<String>,
     /// What a paste delivers: set by the agent or by the app's own copy.
     clipboard: String,
     copied: Option<String>,
@@ -183,6 +185,7 @@ impl<A: eframe::App> Runner<A> {
             book: scene::RefBook::default(),
             reads: 0,
             seen_since_read: HashMap::new(),
+            seen_before: HashSet::new(),
             clipboard: String::new(),
             copied: None,
             opened_link: None,
@@ -491,6 +494,19 @@ impl<A: eframe::App> Runner<A> {
                     region: region.map(region_rect),
                 };
                 self.wait_for(id, &wanted, observe, max_ms)
+            }
+            Request::WaitGone {
+                text,
+                role,
+                observe,
+                max_ms,
+            } => {
+                let wanted = Wanted {
+                    text: &text,
+                    role: role.as_deref(),
+                    region: None,
+                };
+                self.wait_gone(id, &wanted, observe, max_ms)
             }
             Request::Command {
                 name,

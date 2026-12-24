@@ -23,6 +23,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::DropFiles { max_ms, .. }
         | Request::Changes { max_ms }
         | Request::WaitFor { max_ms, .. }
+        | Request::WaitGone { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
         Request::Info
         | Request::Edges { .. }
@@ -56,6 +57,9 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
             Err(format!(
                 "scale takes {least} to {most}, above 1 to spread and below 1 to close; got {scale}"
             ))
+        }
+        Request::WaitGone { text, .. } if !has_words(text) => {
+            Err("text is empty; give the words that should go".into())
         }
         Request::Hold { ms, .. } if !(1..=MAX_HOLD_MS).contains(ms) => {
             Err(format!("ms takes 1 to {MAX_HOLD_MS}; got {ms}"))

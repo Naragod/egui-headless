@@ -432,6 +432,18 @@ pub enum Request {
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
+    /// Frames until the screen settles with no widget, scrolled out ones too, whose words or
+    /// value hold `text`, or `max_ms` passes. The reply names each list with rows not laid out.
+    WaitGone {
+        text: String,
+        /// Only a widget of this role, so words left in a field can stay.
+        #[serde(default)]
+        role: Option<String>,
+        #[serde(default)]
+        observe: Observe,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
     /// Run an app command the app registered with `.command(..)`.
     Command {
         name: String,

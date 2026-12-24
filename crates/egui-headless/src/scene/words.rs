@@ -77,6 +77,29 @@ pub(crate) fn has_words(text: &str) -> bool {
     !fold(text).is_empty()
 }
 
+/// [`holds_words`], and not by cutting a longer number: "12 open" does not hold "2 open".
+pub fn holds_whole(hay: &str, needle: &str) -> bool {
+    let (hay, needle) = (fold(hay), fold(needle));
+    hay.match_indices(&needle)
+        .any(|(at, _)| !cuts_a_number(&hay[..at], &needle, &hay[at + needle.len()..]))
+}
+
+/// `needle` starts or ends inside a number that runs on into the words before or after it.
+fn cuts_a_number(before: &str, needle: &str, after: &str) -> bool {
+    let starts = needle.starts_with(char::is_numeric) && begins_with_number(before.chars().rev());
+    let ends = needle.ends_with(char::is_numeric) && begins_with_number(after.chars());
+    starts || ends
+}
+
+/// The first character is a digit, or a decimal or thousands mark with a digit past it.
+fn begins_with_number(mut chars: impl Iterator<Item = char>) -> bool {
+    let first = match chars.next() {
+        Some('.' | ',') => chars.next(),
+        first => first,
+    };
+    first.is_some_and(char::is_numeric)
+}
+
 fn fold(text: &str) -> String {
     let shown: String = text
         .chars()
@@ -89,6 +112,32 @@ fn fold(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_is_held_whole_or_not_at_all() {
+        for (hay, needle) in [
+            ("12 open", "2 open"),
+            ("$15.00", "5.00"),
+            ("1,234", "234"),
+            ("5.00", "5"),
+            ("20 open", "2"),
+            ("v0.38", "38"),
+        ] {
+            assert!(holds_words(hay, needle), "{needle} in {hay}");
+            assert!(!holds_whole(hay, needle), "{needle} in {hay}");
+        }
+        for (hay, needle) in [
+            ("12 open, 2 open", "2 open"),
+            ("Total: 5. Next", "5"),
+            ("2 OPEN", "2  open"),
+            ("Categories", "categor"),
+            ("30 days", "30 d"),
+            ("$5.00", "5.00"),
+            ("Bill, 5", "5"),
+        ] {
+            assert!(holds_whole(hay, needle), "{needle} in {hay}");
+        }
+    }
 
     #[test]
     fn marks_that_draw_nothing_are_no_words() {

@@ -159,8 +159,8 @@ fn shares_a_word(a: &str, b: &str) -> bool {
         .any(|word| a.split_whitespace().any(|other| same_words(word, other)))
 }
 
-/// A widget as a refusal names it: its ref, role, words, value, place, and states.
-fn listed(w: &Widget) -> String {
+/// A widget as a refusal or a wait names it: its ref, role, words, value, place, and states.
+pub(crate) fn listed(w: &Widget) -> String {
     let states = states(w, w.hidden);
     let states = match states.is_empty() {
         true => String::new(),

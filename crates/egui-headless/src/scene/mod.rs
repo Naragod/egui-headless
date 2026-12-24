@@ -28,14 +28,14 @@ pub use cover::{Cover, CoverKind, keyboard_moved};
 pub(crate) use cover::{blocker, free_part, over, waits_on_keyboard};
 pub use diff::{diff, hover_card, key_diff, reads_differ, rows_differ};
 pub use edges::edges;
-pub(crate) use names::{Asked, closest, found, none, several};
+pub(crate) use names::{Asked, closest, found, listed, none, several};
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::{RefBook, refs_in};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub(crate) use words::has_words;
-pub use words::holds_words;
-pub(crate) use write::called;
+pub use words::{holds_whole, holds_words};
 pub use write::{at_a_glance, find, find_with, focus_line, write};
+pub(crate) use write::{called, find_whole, none_holds, unlaid_rows};
 
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect, Vec2};

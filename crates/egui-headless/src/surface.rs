@@ -107,6 +107,7 @@ fn act(request: &Request) -> Option<(&'static str, Pointer)> {
         | Request::Screenshot { .. }
         | Request::Changes { .. }
         | Request::WaitFor { .. }
+        | Request::WaitGone { .. }
         | Request::Command { .. }
         | Request::Log { .. } => None,
     }
