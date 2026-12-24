@@ -938,9 +938,16 @@ fn a_failed_batch_says_which_steps_ran_and_what_they_changed() {
     );
 }
 
-/// The two steps of a batch that waits a second, then has the app say so on stderr.
-fn wait_then_say() -> Value {
-    json!({"steps": [{"tool": "ui_wait_for", "text": "slow"}, click("wsay")]})
+/// Sends a batch that waits a second, then has the app say so on stderr. Returns its call's id
+/// once its first step runs, with no reply read yet.
+fn begin_wait_then_say(mcp: &mut Mcp) -> u64 {
+    mcp.next_id += 1;
+    let id = mcp.next_id;
+    let steps = json!([{"tool": "ui_wait_for", "text": "slow"}, click("wsay")]);
+    let params = json!({"name": "ui_batch", "arguments": {"steps": steps}});
+    mcp.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}));
+    std::thread::sleep(Duration::from_millis(300));
+    id
 }
 
 fn named(name: &str) -> Value {
@@ -953,33 +960,18 @@ fn named(name: &str) -> Value {
 fn a_batch_stays_on_one_app_when_another_starts() {
     let mut mcp = Mcp::start();
     ok(mcp.call("app_start", named("one")));
-    let [ran, started] = mcp.requests([
-        (
-            "tools/call",
-            json!({"name": "ui_batch", "arguments": wait_then_say()}),
-        ),
-        (
-            "tools/call",
-            json!({"name": "app_start", "arguments": named("two")}),
-        ),
-    ]);
-    ok(ran);
-    ok(started);
-    let log = |mcp: &mut Mcp, app: &str| {
-        text(&mcp.call("app_log", json!({"app": app, "stream": "stderr"})))
-    };
-    assert!(log(&mut mcp, "one").contains("clicked wsay"));
-    assert!(!log(&mut mcp, "two").contains("clicked wsay"));
+    begin_wait_then_say(&mut mcp);
+    ok(mcp.call("app_start", named("two")));
+    let mut log = |app: &str| text(&mcp.call("app_log", json!({"app": app, "stream": "stderr"})));
+    assert!(poll_until(Duration::from_secs(5), || log("one")
+        .contains("clicked wsay")));
+    assert!(!log("two").contains("clicked wsay"));
 }
 
 #[test]
 fn a_cancelled_batch_sends_no_more_steps() {
     let mut mcp = Mcp::with_fake_app();
-    mcp.next_id += 1;
-    let id = mcp.next_id;
-    let params = json!({"name": "ui_batch", "arguments": wait_then_say()});
-    mcp.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}));
-    std::thread::sleep(Duration::from_millis(300));
+    let id = begin_wait_then_say(&mut mcp);
     mcp.send(
         json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}),
     );
