@@ -104,6 +104,18 @@ pub(crate) struct Runner<A> {
     printed: HashSet<String>,
 }
 
+/// What the pointer goes to a ref for, which decides what may lie over it there.
+#[derive(Clone, Copy, PartialEq)]
+enum Aim {
+    /// To press: the click has to be the widget's own.
+    Press,
+    /// To rest: a tooltip over the widget closes as the pointer moves away.
+    Hover,
+    /// To turn the wheel or let go: egui looks for what is under the pointer, whatever would
+    /// take a click there.
+    Over,
+}
+
 /// What one request's frames showed, for its reply.
 #[derive(Default)]
 struct Turn {
@@ -405,7 +417,7 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let at = match &target {
-                    Target::Ref(r) => self.aim(id, r, true)?,
+                    Target::Ref(r) => self.aim(id, r, Aim::Hover)?,
                     Target::Point(point) => self.point(id, *point)?,
                 };
                 let reply = self.act(id, input::hover(at), observe, max_ms);
@@ -459,7 +471,7 @@ impl<A: eframe::App> Runner<A> {
                 observe,
                 max_ms,
             } => {
-                let at = self.locate(id, &target)?;
+                let at = self.locate_over(id, &target)?;
                 Ok(self.act(id, input::scroll(at, delta.into()), observe, max_ms))
             }
             Request::Drag {
@@ -470,7 +482,7 @@ impl<A: eframe::App> Runner<A> {
                 max_ms,
             } => {
                 let start = self.locate(id, &from)?;
-                let end = self.locate(id, &to)?;
+                let end = self.locate_over(id, &to)?;
                 Ok(self.drag(id, (start, end), &frames_at, observe, max_ms))
             }
             Request::Swipe {
@@ -484,7 +496,7 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let start = self.locate(id, &from)?;
                 let end = match (to, delta) {
-                    (Some(to), _) => self.locate(id, &to)?,
+                    (Some(to), _) => self.locate_over(id, &to)?,
                     (None, by) => self.moved_by(id, start, by.unwrap_or_default().into())?,
                 };
                 self.long_enough(id, start, end)?;
@@ -1098,7 +1110,7 @@ impl<A: eframe::App> Runner<A> {
         for (i, target) in targets.iter().enumerate() {
             let head = format!("{} {}", i + 1, target_words(target));
             let at = match target {
-                Target::Ref(r) => self.aim(id, r, true),
+                Target::Ref(r) => self.aim(id, r, Aim::Hover),
                 Target::Point(point) => self.point(id, *point),
             };
             let at = match at {
@@ -1339,10 +1351,20 @@ impl<A: eframe::App> Runner<A> {
         Ok(at)
     }
 
+    /// Where a press lands.
     fn locate(&mut self, id: u64, target: &Target) -> Result<Pos2, Reply> {
+        self.locate_for(id, target, Aim::Press)
+    }
+
+    /// Where a wheel turns, or a drag or swipe ends.
+    fn locate_over(&mut self, id: u64, target: &Target) -> Result<Pos2, Reply> {
+        self.locate_for(id, target, Aim::Over)
+    }
+
+    fn locate_for(&mut self, id: u64, target: &Target, aim: Aim) -> Result<Pos2, Reply> {
         match target {
             Target::Point(point) => self.point(id, *point),
-            Target::Ref(r) => self.aim(id, r, false),
+            Target::Ref(r) => self.aim(id, r, aim),
         }
     }
 
@@ -1358,11 +1380,10 @@ impl<A: eframe::App> Runner<A> {
         self.locate(id, target)
     }
 
-    /// Where a click on ref `r` lands: inside the part of its widget that shows, clear of any
-    /// window or popup on top of it, and of any widget on its layer that egui would hand the
-    /// click to instead. With `past_tooltips`, as for a hover, a layer on the tooltip order
-    /// counts as clear: moving the pointer away is what closes it.
-    fn aim(&mut self, id: u64, r: &str, past_tooltips: bool) -> Result<Pos2, Reply> {
+    /// Where the pointer goes for ref `r`: inside the part of its widget that shows, clear of
+    /// any window or popup on top of it, and of any widget on its layer that egui would hand a
+    /// click to instead.
+    fn aim(&mut self, id: u64, r: &str, aim: Aim) -> Result<Pos2, Reply> {
         let w = self.resolve(id, r)?;
         let shown = w.shown.intersect(self.window());
         if w.hidden || !shown.is_positive() {
@@ -1373,6 +1394,7 @@ impl<A: eframe::App> Runner<A> {
         };
         let on_top = |at: Pos2| self.ctx.layer_id_at(at).unwrap_or_else(LayerId::background);
         let points = scene::aim_points(shown);
+        let past_tooltips = aim == Aim::Hover;
         let clear = |top: LayerId| top == layer || (past_tooltips && top.order == Order::Tooltip);
         let on_layer: Vec<Pos2> = points.into_iter().filter(|at| clear(on_top(*at))).collect();
         if on_layer.is_empty() {
@@ -1381,6 +1403,7 @@ impl<A: eframe::App> Runner<A> {
         let taker = |at: &Pos2| click_taker(&self.latest, &w, *at);
         match on_layer.iter().find(|at| taker(at).is_none()) {
             Some(at) => Ok(*at),
+            None if aim == Aim::Over => Ok(on_layer[0]),
             None => Err(caught(id, r, &w, taker(&on_layer[0]))),
         }
     }
