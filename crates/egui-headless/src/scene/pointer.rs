@@ -18,9 +18,9 @@ pub struct PointerLayers {
 /// A widget a layer above its own keeps the pointer from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blocked {
-    /// The layer that takes the pointer instead.
+    /// The first layer above that takes the pointer instead.
     pub by: LayerId,
-    /// The share of the points tried on the widget that layer takes.
+    /// The share of the points tried on the widget that layers above take.
     pub share: f32,
     /// That layer is the top modal, which keeps the pointer from every layer under it.
     pub modal: bool,
@@ -73,7 +73,7 @@ impl PointerLayers {
     }
 
     /// The layer above `w`'s own that takes the pointer at the points a click on `w` tries,
-    /// and the share of them it takes; `None` when its own layer takes them all.
+    /// and the share of them such layers take; `None` when its own layer takes them all.
     pub fn blocked(&self, w: &Widget) -> Option<Blocked> {
         let layer = w.layer?;
         if w.hidden || !w.shown.is_positive() {
