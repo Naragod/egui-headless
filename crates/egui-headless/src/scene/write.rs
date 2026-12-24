@@ -567,9 +567,11 @@ fn fold(text: &str) -> String {
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `root` holds `w`: its box holds `w`'s box, or `w` sits in the window `root` names.
+/// `root` holds `w`: its box holds `w`'s box, or `w` sits in the window `root` names. Two
+/// windows may share a title, and then the layer tells them apart.
 fn inside(w: &Widget, root: &Widget) -> bool {
-    let named_box = root.is_window() && w.container == root.name;
+    let other_layer = w.layer.zip(root.layer).is_some_and(|(a, b)| a != b);
+    let named_box = root.is_window() && w.container == root.name && !other_layer;
     std::ptr::eq(w, root) || named_box || root.rect.expand(1.0).contains_rect(w.rect)
 }
 
