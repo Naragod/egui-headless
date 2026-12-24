@@ -89,6 +89,8 @@ fn fake_app_main() {
     println!("fake app listening on {}", ready.addr);
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || {
+            // As the real app does, so the call times are the server's own.
+            stream.set_nodelay(true).expect("no delay");
             let mut writer = stream.try_clone().expect("clone");
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let envelope: Envelope = serde_json::from_str(&line).expect("envelope");
