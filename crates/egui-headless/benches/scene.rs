@@ -3,6 +3,10 @@
 //!
 //! `cargo bench -p egui-headless --bench scene`
 
+#[path = "../examples/demo.rs"]
+#[allow(dead_code)]
+mod demo;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use egui::{Button, Color32, Label, Rect, RichText, ScrollArea, UiBuilder, Vec2, pos2, vec2};
 use egui_headless::protocol::Format;
@@ -61,6 +65,16 @@ fn long_list() -> FrameCapture {
     })
 }
 
+/// The demo app with `tasks` rows.
+fn demo_app(tasks: usize) -> FrameCapture {
+    let mut demo = demo::Demo::default();
+    demo.seed(tasks);
+    let mut frame = eframe::Frame::_new_kittest();
+    capture(vec2(1280.0, 800.0), move |ui| {
+        eframe::App::ui(&mut demo, ui, &mut frame)
+    })
+}
+
 fn leaf_shapes(shapes: &[egui::epaint::ClippedShape]) -> usize {
     fn count(s: &egui::Shape) -> usize {
         match s {
@@ -87,7 +101,13 @@ fn bench(c: &mut Criterion) {
     c.bench_function("find/long_list", |b| {
         b.iter(|| scene::find(std::hint::black_box(&s), "Task number 400"))
     });
-    for (name, frame) in [("dense_table", table), ("long_list", list)] {
+    let frames = [
+        ("dense_table", table),
+        ("long_list", list),
+        ("demo_20_tasks", demo_app(20)),
+        ("demo_300_tasks", demo_app(300)),
+    ];
+    for (name, frame) in frames {
         let s = scene::build(&frame);
         println!(
             "{name}: {} leaf shapes, {} texts, {} fills, {} widgets",
