@@ -5,6 +5,7 @@
 mod aim;
 mod frame;
 mod gesture;
+mod names;
 mod picture;
 mod reads;
 mod render;
@@ -125,6 +126,8 @@ struct Turn {
     strangers: Vec<(String, Option<String>)>,
     /// The request waited for the app to settle so a stranger could show.
     looked: bool,
+    /// The ref of the control the request's name means.
+    named: Option<String>,
     /// What the reply has to say of how the act was sent.
     notes: Vec<String>,
 }
@@ -227,17 +230,12 @@ impl<A: eframe::App> Runner<A> {
     /// goes back, so the next diff still runs from the last scene the agent saw.
     fn answer(&mut self, id: u64, request: Request, reply: &Sender<Reply>) {
         self.handovers.clear();
-        let sent = sent::act(&request);
         self.turn = Turn {
-            before: sent.is_some().then(|| self.latest.clone()),
+            before: sent::act(&request).map(|_| self.latest.clone()),
             ..Turn::default()
         };
         let answer = self
-            .handle(id, request)
-            .map(|reply| match &sent {
-                Some(sent) => self.told(reply, sent),
-                None => reply,
-            })
+            .acted(id, request)
             .map(|reply| self.introduced(reply))
             .unwrap_or_else(|refused| {
                 let notes = self.turn.notes.iter();
@@ -248,6 +246,20 @@ impl<A: eframe::App> Runner<A> {
             Ok(()) => self.note_printed(printed),
             Err(_) => self.take_back(),
         }
+    }
+
+    /// The reply to a request, with what came of an act; or the reply that refused it.
+    fn acted(&mut self, id: u64, request: Request) -> Result<Reply, Reply> {
+        if let Some(why) = surface::refuse(self.surface, self.ctx.os(), &request) {
+            return Err(bad_request(id, why));
+        }
+        let request = self.by_ref(id, request)?;
+        let sent = sent::act(&request);
+        let reply = self.handle(id, request)?;
+        Ok(match &sent {
+            Some(sent) => self.told(reply, sent),
+            None => reply,
+        })
     }
 
     /// The reply with a note for each ref the request named that no reply had printed, and for
@@ -278,7 +290,7 @@ impl<A: eframe::App> Runner<A> {
     fn sent_where(&self, sent: &Sent) -> String {
         let named = |w: &Widget| format!("{} {}", w.r#ref, scene::called(w));
         let [x, y] = match &sent.target {
-            None => return String::new(),
+            None | Some(Target::Named { .. }) => return String::new(),
             Some(Target::Ref(r)) => {
                 let widget = self.latest.widget(r).map_or_else(|| r.clone(), named);
                 return format!(" to {widget}");
@@ -302,9 +314,6 @@ impl<A: eframe::App> Runner<A> {
 
     /// The reply to a request, or the reply that refused it.
     fn handle(&mut self, id: u64, request: Request) -> Result<Reply, Reply> {
-        if let Some(why) = surface::refuse(self.surface, self.ctx.os(), &request) {
-            return Err(bad_request(id, why));
-        }
         match request {
             // The server answers these two itself; they stay here to keep the match whole.
             Request::Info => Ok(self.shared.catalog.info(id)),

@@ -9,6 +9,7 @@ pub(super) fn target_words(target: &Target) -> String {
     match target {
         Target::Ref(r) => r.clone(),
         Target::Point([x, y]) => format!("{x},{y}"),
+        Target::Named { name, .. } => format!("\"{name}\""),
     }
 }
 

@@ -229,7 +229,7 @@ fn is_lost(s: &Scene, w: &Widget, cover: &Cover) -> bool {
     lies && !w.covered && (is_control(w) || words) && !can_clear(s, w, cover)
 }
 
-fn is_control(w: &Widget) -> bool {
+pub(super) fn is_control(w: &Widget) -> bool {
     let acts = w.clickable || w.is_text_input() || w.is_disabled();
     acts && !w.is_scrollbar() && !w.is_window()
 }

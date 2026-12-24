@@ -330,7 +330,7 @@ fn state_part(w: &Widget, mark_hidden: bool) -> String {
 
 /// The widget's states, plus what the view knows: cut words, hidden, partly scrolled out,
 /// covered, under a bar or the keyboard.
-fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
+pub(super) fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
     let mut state: Vec<&str> = w.state.split(',').filter(|s| !s.is_empty()).collect();
     if w.elided.is_some() {
         state.push("elided");

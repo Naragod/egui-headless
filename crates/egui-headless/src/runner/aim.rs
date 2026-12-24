@@ -1,8 +1,9 @@
 //! Where an act lands: a ref or a point as a place on the window, or why it cannot land there.
 
+use super::Runner;
 use super::reply::bad_request;
-use super::{Runner, Turn};
-use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Reply, Target};
+use crate::check;
+use crate::protocol::{ErrorKind, Reply, Target};
 use crate::scene::{self, Cover, CoverKind, Scene, Widget, called};
 use crate::surface::Pointer;
 use egui::{LayerId, Order, Pos2};
@@ -54,6 +55,7 @@ impl<A: eframe::App> Runner<A> {
                 self.clear(id, aim, &[at], || format!("point {},{}", at.x, at.y))
             }
             Target::Ref(r) => self.aim(id, r, aim),
+            Target::Named { .. } => Err(bad_request(id, check::NAMES_TAKEN)),
         }
     }
 
@@ -160,9 +162,10 @@ impl<A: eframe::App> Runner<A> {
 
     /// A ref acts on the widget it named at the last read, if that widget still shows the same
     /// role and words on the current frame. A ref no reply has printed may come from an
-    /// earlier run, so it is met first.
+    /// earlier run, so it is met first, unless this request's own name gave it.
     pub(super) fn resolve(&mut self, id: u64, r: &str) -> Result<Widget, Reply> {
-        if !self.printed.contains(r) {
+        let named = self.turn.named.as_deref() == Some(r);
+        if !named && !self.printed.contains(r) {
             self.meet(id, r)?;
         }
         let Some(was) = self.known_refs.get(r).cloned() else {
@@ -181,16 +184,8 @@ impl<A: eframe::App> Runner<A> {
     /// as in another run its ref may have named its twin.
     fn meet(&mut self, id: u64, r: &str) -> Result<(), Reply> {
         self.step_if_due();
-        if self.latest.widget(r).is_none() && !self.turn.looked {
-            self.settle(DEFAULT_MAX_MS);
-            // What the app drew on its own is not what the act changed.
-            self.turn = Turn {
-                before: self.turn.before.is_some().then(|| self.latest.clone()),
-                strangers: std::mem::take(&mut self.turn.strangers),
-                notes: std::mem::take(&mut self.turn.notes),
-                looked: true,
-                ..Turn::default()
-            };
+        if self.latest.widget(r).is_none() {
+            self.look();
         }
         let Some(w) = self.latest.widget(r).cloned() else {
             self.turn.strangers.push((r.to_owned(), None));

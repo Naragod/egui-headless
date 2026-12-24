@@ -1,6 +1,7 @@
 //! Refuses numbers no request may carry, before the UI thread sees them.
 
-use crate::protocol::{MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PINCH_SCALES, Request};
+use crate::protocol::{MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PINCH_SCALES, Request, Target};
+use crate::scene::has_words;
 
 /// The most stops one drag may make.
 const MAX_STOPS: usize = 8;
@@ -36,6 +37,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
             "max_ms may be at most {MAX_WAIT_MS}; got {max_ms}. Call again to wait longer."
         ));
     }
+    check_names(request)?;
     match request {
         Request::Scroll { delta, .. } if !delta.iter().all(|d| d.is_finite()) => {
             Err(format!("scroll delta must be finite; got {delta:?}"))
@@ -59,6 +61,36 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
             Err(format!("ms takes 1 to {MAX_HOLD_MS}; got {ms}"))
         }
         _ => Ok(()),
+    }
+}
+
+/// What an act that takes no name says to one.
+pub(crate) const NAMES_TAKEN: &str =
+    "only a click, tap, hold, hover, or typed text goes to a name; give a ref or a point";
+
+/// A name goes to one of the five acts that find it, and has words to find it by.
+fn check_names(request: &Request) -> Result<(), String> {
+    let is_name = |t: &Target| matches!(t, Target::Named { .. });
+    let misplaced = match request {
+        Request::Click { target, .. }
+        | Request::Tap { target, .. }
+        | Request::Hold { target, .. }
+        | Request::Hover { target, .. }
+        | Request::TypeText { target, .. } => match target {
+            Target::Named { name, .. } if !has_words(name) => {
+                return Err("name is empty; give the words a row quotes for the control".into());
+            }
+            _ => false,
+        },
+        Request::Scroll { target, .. } | Request::Pinch { target, .. } => is_name(target),
+        Request::Drag { from, to, .. } => is_name(from) || is_name(to),
+        Request::Swipe { from, to, .. } => is_name(from) || to.as_ref().is_some_and(is_name),
+        Request::HoverMany { targets, .. } => targets.iter().any(is_name),
+        _ => false,
+    };
+    match misplaced {
+        true => Err(NAMES_TAKEN.into()),
+        false => Ok(()),
     }
 }
 

@@ -155,6 +155,14 @@ pub enum Target {
     Ref(String),
     /// A point in points from the window's top left.
     Point([f32; 2]),
+    /// The one control with this name, as a row quotes it: a click, tap, hold, hover, or typed
+    /// text finds it on the current frame, and is refused when none or several fit.
+    Named {
+        name: String,
+        /// Only one of this role, like `button`.
+        #[serde(default)]
+        role: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

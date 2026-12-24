@@ -122,7 +122,7 @@ impl<A: eframe::App> Runner<A> {
         let center = self.locate(id, target)?;
         let on = match target {
             Target::Ref(r) => self.resolve(id, r)?.shown,
-            Target::Point(_) => self.window(),
+            Target::Point(_) | Target::Named { .. } => self.window(),
         };
         // A center under a guessed cover has no free part around it.
         let free = Some(scene::free_part(&self.latest.covers, self.window()));

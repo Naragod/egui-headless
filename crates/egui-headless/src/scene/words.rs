@@ -67,6 +67,16 @@ pub fn holds_words(hay: &str, needle: &str) -> bool {
     fold(hay).contains(&fold(needle))
 }
 
+/// Both read the same to a reader, as [`holds_words`] compares.
+pub(super) fn same_words(a: &str, b: &str) -> bool {
+    fold(a) == fold(b)
+}
+
+/// Whether `text` has anything to read.
+pub(crate) fn has_words(text: &str) -> bool {
+    !fold(text).is_empty()
+}
+
 fn fold(text: &str) -> String {
     let shown: String = text
         .chars()
@@ -74,4 +84,17 @@ fn fold(text: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_that_draw_nothing_are_no_words() {
+        assert!(!has_words(" \u{200b}\n"));
+        assert!(has_words("+"));
+        assert!(same_words("Save\u{a0}as ", "save  AS"));
+        assert!(!same_words("Save", "Save as"));
+    }
 }
