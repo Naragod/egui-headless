@@ -730,7 +730,7 @@ impl<A: eframe::App> Runner<A> {
         let to_host =
             |c: &egui::OutputCommand| !matches!(c, egui::OutputCommand::TextSelectionSettled(_));
         self.turn.outside |= out.platform_output.commands.iter().any(to_host)
-            || out.viewport_output.values().any(|v| !v.commands.is_empty());
+            || sends_new_commands(&self.last_output, out);
         for command in &out.platform_output.commands {
             match command {
                 egui::OutputCommand::CopyText(text) => {
@@ -2042,6 +2042,17 @@ fn with_result(mut reply: Reply, result: serde_json::Value) -> Reply {
         data.insert("result".into(), result);
     }
     reply
+}
+
+/// Whether a frame sends window commands the frame before it did not. An app may send its
+/// title on every frame, and that is no act's work.
+fn sends_new_commands(before: &egui::FullOutput, now: &egui::FullOutput) -> bool {
+    let sent = |out: &egui::FullOutput| -> Vec<egui::ViewportCommand> {
+        let viewports = out.viewport_output.values();
+        viewports.flat_map(|v| v.commands.clone()).collect()
+    };
+    let now = sent(now);
+    !now.is_empty() && now != sent(before)
 }
 
 /// Window commands go to the journal, the root window's bare and any other's with its id.
