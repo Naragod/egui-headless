@@ -2,6 +2,7 @@
 
 use super::render::render;
 use super::reply::{bad_request, with_data};
+use super::save::to_file;
 use super::{Runner, region_rect};
 use crate::protocol::{DEFAULT_MAX_MS, ErrorKind, Reply};
 use crate::scene::{Cover, CoverKind};
@@ -160,15 +161,9 @@ fn resized(image: image::RgbaImage, scale: f32) -> image::RgbaImage {
 /// Saves the picture at `path`, making the folders it names first.
 pub(super) fn save_png(id: u64, image: &image::RgbaImage, path: String) -> Result<Reply, Reply> {
     let (w, h) = image.dimensions();
-    let failed = |e: &dyn std::fmt::Display| {
-        Reply::err(id, ErrorKind::Io, format!("could not save {path}: {e}"))
-    };
-    if let Some(folder) = std::path::Path::new(&path).parent() {
-        std::fs::create_dir_all(folder).map_err(|e| failed(&e))?;
-    }
-    image
-        .save_with_format(&path, image::ImageFormat::Png)
-        .map_err(|e| failed(&e))?;
+    to_file(id, &path, |file| {
+        image.save_with_format(file, image::ImageFormat::Png)
+    })?;
     Ok(Reply {
         data: Some(json!({ "path": path })),
         ..Reply::ok(id, format!("saved {path} ({w}x{h} px)"))

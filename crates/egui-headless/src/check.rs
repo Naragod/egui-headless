@@ -9,6 +9,7 @@ const MAX_STOPS: usize = 8;
 pub(crate) fn check(request: &Request) -> Result<(), String> {
     let max_ms = match request {
         Request::Scene { max_ms, .. }
+        | Request::SaveScene { max_ms, .. }
         | Request::Click { max_ms, .. }
         | Request::Tap { max_ms, .. }
         | Request::Hold { max_ms, .. }

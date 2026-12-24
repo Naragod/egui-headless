@@ -10,6 +10,7 @@ mod picture;
 mod reads;
 mod render;
 mod reply;
+mod save;
 mod wait;
 
 use crate::app::Command;
@@ -337,6 +338,7 @@ impl<A: eframe::App> Runner<A> {
                 };
                 Ok(self.read_scene(id, format, &filter, max_ms))
             }
+            Request::SaveScene { path, max_ms } => self.save_scene(id, &path, max_ms),
             Request::Edges { root, region } => {
                 let filter = Filter {
                     root,

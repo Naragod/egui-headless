@@ -29,12 +29,17 @@ pub(super) fn bad_request(id: u64, text: impl Into<String>) -> Reply {
 }
 
 pub(super) fn status(s: &Scene) -> String {
+    format!("ok · {}", status_words(s))
+}
+
+/// A read's number, and whether the screen was still: `scene 4 · settled`.
+pub(super) fn status_words(s: &Scene) -> String {
     let state = match (&s.header.settled, &s.header.moving_cause) {
         (true, _) => "settled".to_owned(),
         (false, Some(cause)) => format!("moving ({cause})"),
         (false, None) => "moving".to_owned(),
     };
-    format!("ok · scene {} · {state}", s.header.number)
+    format!("scene {} · {state}", s.header.number)
 }
 
 pub(super) fn read_reply(id: u64, text: String, s: &Scene) -> Reply {

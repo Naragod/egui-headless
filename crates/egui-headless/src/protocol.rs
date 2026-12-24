@@ -217,6 +217,7 @@ fn default_hold_ms() -> u64 {
 /// - `Command`: `{"result": <what the command returned>}`
 /// - `Screenshot` with no `path`: `{"png_base64": "..."}`; with a path: `{"path": "..."}`; both
 ///   add `"settled"` and `"after_scene"`, the number of the last scene read before the picture
+/// - `SaveScene` adds `"path"` to what a read carries
 /// - `UiBlocked` errors: `{"request": "dropped" | "running", "last_scene": 4}`
 /// - `Log`: `{"records": [{"seq": 3, "kind": "panic", "text": "..."}], "next": 4}`
 /// - `Hold` with a `path` adds `"path"` to what an action carries
@@ -241,6 +242,13 @@ pub enum Request {
         /// Long words print whole rather than cut at 100 characters.
         #[serde(default)]
         full: bool,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// Save the whole scene at `path` as JSON for a script, hidden widgets and whole words
+    /// included. The next diff runs from where it would have without the save.
+    SaveScene {
+        path: String,
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },

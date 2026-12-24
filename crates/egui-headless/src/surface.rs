@@ -97,6 +97,7 @@ fn act(request: &Request) -> Option<(&'static str, Pointer)> {
         Request::Pinch { .. } => Some(("ui_pinch", Pointer::Finger)),
         Request::Info
         | Request::Scene { .. }
+        | Request::SaveScene { .. }
         | Request::Edges { .. }
         | Request::Find { .. }
         | Request::TypeText { .. }
