@@ -71,6 +71,6 @@ Each failure starts with its kind.
 | `no_app`, `building` | `app_start`, or call it again |
 | `no_reply` | Do not send it again; `ui_scene` shows what it did |
 | `spawn_failed` | Fix `command`, `args`, or `cwd` |
-| `name_taken` | `app_list`, then start again or pick another `app` name |
+| `name_taken` | Give the new app an `app` name, or `app_stop` the old one |
 
 The full guide: `docs/agent-guide.md` in the egui-headless repo.
