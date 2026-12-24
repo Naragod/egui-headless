@@ -944,3 +944,130 @@ fn typing_appends_on_a_surface_with_ctrl() {
     }
     assert_eq!(find(&c.table(), "textinput", "New task").value, "Pay rent");
 }
+
+/// Saves the scene in a folder the app has yet to make, and reads the file back.
+fn saved(app: &App, c: &mut Client) -> (Reply, Value) {
+    let file = app.dir().join("made for it").join("s.json");
+    let reply = c.ok(json!({ "op": "save_scene", "path": file }));
+    let text = common::read(&file);
+    (reply, serde_json::from_str(&text).expect("json"))
+}
+
+/// The value of `name` on the widget with these words.
+fn saved_ref(scene: &Value, words: &str) -> String {
+    let mut widgets = scene["widgets"].as_array().expect("widgets").iter();
+    let found = widgets.find(|w| w["name"] == words);
+    let found = found.unwrap_or_else(|| panic!("no {words:?} in {scene:#}"));
+    found["ref"].as_str().expect("a ref").to_owned()
+}
+
+#[test]
+fn a_saved_scene_tells_what_the_table_tells() {
+    for name in ["demo", "probe"] {
+        let app = App::start(name);
+        let mut c = app.client();
+        let (reply, scene) = saved(&app, &mut c);
+        let text = c
+            .ok(json!({ "op": "scene", "format": "table", "full": true }))
+            .text;
+        let words = |v: &Value| match v.as_str().unwrap_or_default() {
+            "" => "-".to_owned(),
+            v => v.replace('\n', "\\n"),
+        };
+        let whole = |v: &Value| format!("{:.0}", v.as_f64().expect("a number"));
+        let lines: Vec<String> = scene["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .filter(|w| !w["states"].to_string().contains("hidden\""))
+            .filter(|w| !w["states"].to_string().contains("unpainted"))
+            .map(|w| {
+                let drawn = if w["drawn"].is_null() {
+                    "name"
+                } else {
+                    "drawn"
+                };
+                let states: Vec<&str> = w["states"]
+                    .as_array()
+                    .expect("states")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let place = w["in"].as_str().expect("in");
+                [
+                    words(&w["ref"]),
+                    words(&w["role"]),
+                    words(&w[drawn]),
+                    words(&w["value"]),
+                    whole(&w["rect"][0]),
+                    whole(&w["rect"][1]),
+                    whole(&w["rect"][2]),
+                    whole(&w["rect"][3]),
+                    words(&json!(states.join(","))),
+                    (if place.is_empty() { "page" } else { place }).to_owned(),
+                ]
+                .join("\t")
+            })
+            .collect();
+        let rows: Vec<&str> = text
+            .lines()
+            .filter(|l| l.matches('\t').count() == 9)
+            .collect();
+        assert_eq!(lines, rows[1..], "{name}");
+        let flags = scene["flags"].as_array().expect("flags").len();
+        assert_eq!(flags, text.lines().filter(|l| l.starts_with("! ")).count());
+        let data = reply.data.expect("data");
+        assert_eq!(data["scene"], scene["scene"]);
+        assert!(data["path"].as_str().expect("a path").ends_with("s.json"));
+        let count = scene["widgets"].as_array().expect("widgets").len();
+        assert!(
+            reply.text.contains(&format!("{count} widgets")),
+            "{}",
+            reply.text
+        );
+    }
+}
+
+#[test]
+fn a_ref_from_a_saved_scene_works_in_the_next_call() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    let (reply, scene) = saved(&app, &mut c);
+    assert!(!reply.text.contains("Button"), "{}", reply.text);
+    let clicked = c.click(&saved_ref(&scene, "Copy")).text;
+    assert!(!clicked.contains("had not shown"), "{clicked}");
+    assert!(clicked.contains("probe text"), "{clicked}");
+}
+
+#[test]
+fn the_next_diff_is_what_it_would_be_without_the_save() {
+    let diff = |save: bool| {
+        let app = App::start("probe");
+        let mut c = app.client();
+        let copy = c.ref_of("button", "Copy");
+        let press = c.ref_of("button", "Press me");
+        for r in [&copy, &press] {
+            c.ok(json!({ "op": "click", "target": by_ref(r), "observe": "none" }));
+        }
+        if save {
+            saved(&app, &mut c);
+        }
+        let text = c.ok(json!({ "op": "changes" })).text;
+        // The first line counts reads and times the frame.
+        text.split_once('\n').expect("rows").1.to_owned()
+    };
+    let plain = diff(false);
+    assert!(plain.contains("copied \"probe text\""), "{plain}");
+    assert!(plain.contains("pressed primary"), "{plain}");
+    assert_eq!(diff(true), plain);
+}
+
+#[test]
+fn a_scene_that_cannot_be_saved_says_so() {
+    let app = App::start("probe");
+    let file = app.dir().join("a file");
+    std::fs::write(&file, "x").expect("write");
+    let save = json!({ "op": "save_scene", "path": file.join("s.json") });
+    let failed = app.client().refused(save, ErrorKind::Io).text;
+    assert!(failed.starts_with("could not save"), "{failed}");
+}
