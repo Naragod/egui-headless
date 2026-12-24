@@ -568,3 +568,24 @@ fn a_field_that_takes_no_typing_says_a_tap_was_tried() {
     let refused = c.refused(typing, ErrorKind::BadRequest).text;
     assert!(refused.contains("took no focus from a tap at"), "{refused}");
 }
+
+#[test]
+fn a_hold_by_an_old_ref_names_it_when_the_picture_is_not_saved() {
+    let old = {
+        let (_app, mut c) = page("phone");
+        c.ref_of("button", "Press")
+    };
+    // The page opens in silence, or its reply would show the ref.
+    let app = App::start_with("probe", &[(SURFACE_ENV, "phone")]);
+    let mut c = app.client();
+    c.ok(json!({ "op": "command", "name": "touch_page", "observe": "none" }));
+    let file = app.dir().join("a file");
+    std::fs::write(&file, "x").expect("write");
+    let hold = json!({
+        "op": "hold", "target": by_ref(&old), "ms": 100, "path": file.join("held.png"),
+    });
+    let failed = c.refused(hold, ErrorKind::Io).text;
+    assert!(failed.starts_with("could not save"), "{failed}");
+    let note = format!("\nnote: this run had not shown {old} yet; here it is button \"Press\"");
+    assert!(failed.contains(&note), "{failed}");
+}

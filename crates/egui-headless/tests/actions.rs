@@ -657,3 +657,23 @@ fn a_quiet_wait_or_resize_leaves_earlier_changes_for_the_next_diff() {
     let diff = c.ok(json!({ "op": "changes" })).text;
     assert!(diff.contains("1 open"), "{diff}");
 }
+
+#[test]
+fn a_slow_slide_is_not_called_dead() {
+    let app = App::start("edge");
+    let mut c = app.client();
+    let slide = c.ref_of("button", "Slide");
+    let reply = c.click(&slide).text;
+    assert!(reply.contains("moved by 8,0"), "{reply}");
+    assert!(!reply.contains("was sent"), "{reply}");
+}
+
+#[test]
+fn an_act_that_raises_a_flag_alone_is_not_called_dead() {
+    let app = App::start("edge");
+    let mut c = app.client();
+    let pale = c.ref_of("button", "Pale");
+    let reply = c.click(&pale).text;
+    assert!(reply.contains("new error LOW_CONTRAST"), "{reply}");
+    assert!(!reply.contains("was sent"), "{reply}");
+}
