@@ -89,9 +89,26 @@ Then ask the agent: "Start my app with `cargo run`, add a row, and check the cou
 | `ui_hover_many` | Hover many refs or points in one call, each with its tooltip |
 | `ui_type_text`, `ui_press_key` | Type words, or press a key |
 | `ui_scroll`, `ui_drag` | Scroll a list, or drag a slider |
+| `ui_tap`, `ui_hold` | Tap with a finger, or hold one still for a long press |
+| `ui_swipe`, `ui_pinch` | Swipe a finger, as down a list, or zoom with two |
 | `ui_resize`, `ui_wait_for` | Change the window size, or wait for words to show |
 | `ui_drop_files`, `ui_set_clipboard` | Drop in files, or set what a paste reads |
 | `ui_batch` | Run a few steps in one call |
+
+## Test a phone, a tablet, or Windows
+
+Name the surface when the app starts: `app_start {"command": "cargo", "args": ["run"], "surface": "phone"}`. The app then sees that system and screen, and takes the pointers it has.
+
+| Surface | Screen | Points with | Shortcut key |
+|---|---|---|---|
+| `phone` | 360 x 780 points at 3x | A finger | Ctrl |
+| `tablet` | 753 x 1205 points at 2.125x | A finger | Ctrl |
+| `windows` | The app's own window | A mouse and a finger | Ctrl |
+| `mac` | The app's own window | A mouse | Cmd |
+
+A click on a phone is refused, and the reply names the finger tool to use. So a test can never pass with a mouse the phone does not have. With no surface, the run is the machine it runs on.
+
+This is your app built for your machine, not for the phone. Code marked for one system alone, like `#[cfg(target_os = "android")]`, is left out. Check that part on a real device.
 
 ## Flags
 
