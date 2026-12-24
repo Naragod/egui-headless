@@ -353,6 +353,7 @@ ready: demo (pid 24358) at 127.0.0.1:59594 · phone: act with ui_tap, ui_hold, u
 - A refusal names the way out: `bad_request: ui_click is a mouse; this run is a phone. Use ui_tap.`
 - A phone or tablet app fills the screen, so the app's smallest and largest window do not count. `ui_resize {"width": 780, "height": 360}` turns the phone on its side.
 - The app is still built for your machine. Code under `#[cfg(target_os = "android")]` or `cfg!(windows)` acts as your machine's. Status bars, the pop-up keyboard, and the camera cutout are not shown.
+- Your machine draws it too. A `windows` run on a Mac shows the Windows keys and layout, not Windows' own graphics or title bar. For those, run the app on Windows. This repo's `.github/workflows/ci.yml` shows how to do it on GitHub.
 
 | Tool | What the finger does |
 |---|---|
@@ -568,7 +569,7 @@ Each answer is one line with the same `id`. The text is in `result.content[0].te
 EGUI_HEADLESS=1 EGUI_HEADLESS_READY=/tmp/demo-ready.json EGUI_HEADLESS_SIZE=640x480 cargo run --example demo
 ```
 
-`EGUI_HEADLESS_SURFACE=phone` names a surface. On macOS and Linux, an app whose stdin is a pipe quits when the pipe closes, so keep it open. Once the port is open, the app writes the ready file:
+`EGUI_HEADLESS_SURFACE=phone` names a surface. An app whose stdin is a pipe quits when the pipe closes, so keep it open. Once the port is open, the app writes the ready file:
 
 ```json
 {"egui_headless":1,"addr":"127.0.0.1:61234","token":"c767fc6fa79e1683c6c33cce30b42fb8","pid":79219,"app":"demo"}
