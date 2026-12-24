@@ -301,13 +301,13 @@ fn was(o: &Widget) -> String {
     parts.join(" ")
 }
 
-/// A scroll moves every row by one offset; say so once rather than once a row.
 /// How far a widget moved, in whole points.
 fn offset(from: &Widget, to: &Widget) -> (i32, i32) {
     let by = to.rect.min - from.rect.min;
     (by.x.round() as i32, by.y.round() as i32)
 }
 
+/// A scroll moves every row by one offset; say so once rather than once a row.
 fn moved_lines(moved: &[(&Widget, &Widget)]) -> Vec<String> {
     let mut by_offset: HashMap<(i32, i32), Vec<&Widget>> = HashMap::new();
     for (o, w) in moved {
