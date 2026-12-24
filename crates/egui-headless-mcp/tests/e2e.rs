@@ -709,6 +709,37 @@ fn an_app_that_takes_no_surface_is_refused_and_stopped() {
 }
 
 #[test]
+fn an_app_that_takes_no_surface_is_refused_when_its_build_outlasts_the_start() {
+    let mut mcp = Mcp::start();
+    let mut args = fake(json!({"FAKE_OLD": "1", "FAKE_DELAY_MS": "500"}));
+    args["surface"] = json!("phone");
+    args["wait_s"] = json!(0);
+    let first = text(&mcp.call("app_start", args));
+    assert!(first.starts_with("building: fake"), "{first}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while text(&mcp.call("app_list", json!({}))).contains("fake  building") {
+        assert!(Instant::now() < end, "the fake app never got ready");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_fails(
+        &mcp.call("ui_scene", json!({})),
+        "refused: fake did not take surface phone",
+    );
+}
+
+#[test]
+fn a_swipe_from_a_point_written_wrong_says_how_to_write_it() {
+    let mut mcp = Mcp::start();
+    mcp.call("app_start", fake(json!({})));
+    let wrong = mcp.call("ui_swipe", json!({"from": {"x": 5, "y": 5}, "dy": -100}));
+    let said = wrong.to_string();
+    assert!(
+        said.contains("a ref like") && said.contains("[x, y]"),
+        "{said}"
+    );
+}
+
+#[test]
 fn finger_tools_send_their_acts_and_a_batch_keeps_what_a_hold_showed() {
     let mut mcp = Mcp::start();
     mcp.call("app_start", fake(json!({})));
