@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use egui_headless::protocol::{
-    ErrorKind, HEADLESS_ENV, READY_ENV, Ready, Reply, Request, SIZE_ENV,
+    ErrorKind, HEADLESS_ENV, READY_ENV, Ready, Reply, Request, SIZE_ENV, SURFACE_ENV, Surface,
 };
 use tempfile::TempDir;
 
@@ -32,6 +32,7 @@ pub struct Spec {
     pub cwd: Option<String>,
     pub env: BTreeMap<String, String>,
     pub size: Option<[u32; 2]>,
+    pub surface: Option<Surface>,
 }
 
 /// An app's state as `app_list` shows it.
@@ -388,17 +389,23 @@ impl App {
 }
 
 /// How long a request may take before the call gives up: its own wait, once more for each
-/// stop a drag makes and each target a hover list names, plus room for slow frames: one
-/// second for each hover's own frames, and ten for the rest.
+/// stop a drag or swipe makes and each target a hover list names, the time a finger holds,
+/// plus room for slow frames: one second for each hover's own frames, and ten for the rest.
 fn reply_wait(request: &Request) -> Duration {
     let (waits, frames) = match request {
-        Request::Drag { frames_at, .. } => (frames_at.len() as u64 + 1, 0),
+        Request::Drag { frames_at, .. } | Request::Swipe { frames_at, .. } => {
+            (frames_at.len() as u64 + 1, 0)
+        }
         Request::HoverMany { targets, .. } => (targets.len() as u64, targets.len() as u64),
         _ => (1, 0),
     };
     let max_ms = match request {
         Request::Scene { max_ms, .. }
         | Request::Click { max_ms, .. }
+        | Request::Tap { max_ms, .. }
+        | Request::Hold { max_ms, .. }
+        | Request::Swipe { max_ms, .. }
+        | Request::Pinch { max_ms, .. }
         | Request::Hover { max_ms, .. }
         | Request::HoverMany { max_ms, .. }
         | Request::TypeText { max_ms, .. }
@@ -408,9 +415,19 @@ fn reply_wait(request: &Request) -> Duration {
         | Request::DropFiles { max_ms, .. }
         | Request::WaitFor { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
+        Request::Info
+        | Request::Edges { .. }
+        | Request::Find { .. }
+        | Request::SetClipboard { .. }
+        | Request::Resize { .. }
+        | Request::Screenshot { .. }
+        | Request::Log { .. } => 0,
+    };
+    let held = match request {
+        Request::Hold { ms, .. } => *ms,
         _ => 0,
     };
-    Duration::from_millis(max_ms * waits) + Duration::from_secs(10 + frames)
+    Duration::from_millis(max_ms * waits + held) + Duration::from_secs(10 + frames)
 }
 
 /// A short name for an app: cargo's `--example`, `--bin`, or `-p` value, else the program's.
@@ -472,6 +489,9 @@ fn command(spec: &Spec, dir: &Path, ready_file: &Path) -> std::io::Result<Comman
         .process_group(0);
     if let Some([w, h]) = spec.size {
         command.env(SIZE_ENV, format!("{w}x{h}"));
+    }
+    if let Some(surface) = spec.surface {
+        command.env(SURFACE_ENV, surface.name());
     }
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
@@ -721,6 +741,20 @@ async fn await_ready(app: &App, wait: Duration) -> Result<String, Fail> {
     }
 }
 
+/// The surface an app says it runs as, if it names one.
+fn surface_of(info: &Reply) -> Option<Surface> {
+    info.data.as_ref()?.get("surface")?.as_str()?.parse().ok()
+}
+
+/// The surface at the end of a ready line, with the tools that act on one with no mouse.
+fn surface_words(surface: Surface) -> String {
+    let act = match surface {
+        Surface::Phone | Surface::Tablet => ": act with ui_tap, ui_hold, ui_swipe, ui_pinch",
+        Surface::Mac | Surface::Windows => "",
+    };
+    format!(" · {}{act}", surface.name())
+}
+
 /// "ready" with what the app says about itself, once its first request succeeds.
 async fn ready_text(app: &App) -> Result<String, Fail> {
     let head = match app.ready() {
@@ -731,6 +765,21 @@ async fn ready_text(app: &App) -> Result<String, Fail> {
     if !reply.ok {
         return Err(reply_fail(&reply));
     }
+    let surface = surface_of(&reply);
+    let asked = app.launch.as_ref().and_then(|l| l.spec.surface);
+    if let Some(asked) = asked.filter(|asked| surface != Some(*asked)) {
+        // Left running, it would take a phone's test for this machine's.
+        terminate(&[app]).await;
+        return Err(Fail::new(
+            "refused",
+            format!(
+                "{} did not take surface {}, as an app on an older egui-headless does not; it was stopped. Update that crate, or start it with no surface",
+                app.name,
+                asked.name()
+            ),
+        ));
+    }
+    let head = format!("{head}{}", surface.map(surface_words).unwrap_or_default());
     Ok(match reply.text.is_empty() {
         true => format!("{head}\nNext: ui_scene to read the screen."),
         false => format!("{head}\n{}\nNext: ui_scene to read the screen.", reply.text),
@@ -797,6 +846,42 @@ mod tests {
             Duration::from_secs(16),
             "each stop settles too"
         );
+        let target = || egui_headless::protocol::Target::Point([1.0, 1.0]);
+        let hold = Request::Hold {
+            target: target(),
+            ms: 9000,
+            path: None,
+            observe: egui_headless::protocol::Observe::Diff,
+            max_ms: 2000,
+        };
+        assert_eq!(
+            reply_wait(&hold),
+            Duration::from_secs(21),
+            "held, then settled"
+        );
+        let swipe = Request::Swipe {
+            from: target(),
+            to: None,
+            delta: Some([0.0, -300.0]),
+            rest: true,
+            frames_at: vec![0.5],
+            observe: egui_headless::protocol::Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&swipe), Duration::from_secs(20), "the stop too");
+        let tap = Request::Tap {
+            target: target(),
+            observe: egui_headless::protocol::Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&tap), Duration::from_secs(15));
+        let pinch = Request::Pinch {
+            target: target(),
+            scale: 2.0,
+            observe: egui_headless::protocol::Observe::Diff,
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&pinch), Duration::from_secs(15));
         let hovers = Request::HoverMany {
             targets: vec![egui_headless::protocol::Target::Point([1.0, 1.0]); 4],
             max_ms: 1500,
