@@ -391,6 +391,9 @@ impl<A: eframe::App> Runner<A> {
             } => {
                 let key = input::key(&key).map_err(|e| bad_request(id, e))?;
                 let m = input::modifiers(&modifiers, self.mac());
+                if key == egui::Key::BrowserBack && m.is_none() && self.keyboard.is_up() {
+                    return Ok(self.close_keyboard(id, observe, max_ms));
+                }
                 let windows = self.ctx.os() == egui::os::OperatingSystem::Windows;
                 let events = input::key_events(key, m, windows, &self.clipboard);
                 let frames = input::held(events, m);
@@ -497,6 +500,13 @@ impl<A: eframe::App> Runner<A> {
     /// The bars and keyboard the device lays over the app; `None` where it has none.
     fn bars(&self) -> Option<Bars> {
         bars::bars(self.surface, self.size).filter(|_| self.safe_area.shown)
+    }
+
+    /// The phone's Back with its keyboard up: the phone closes the keyboard and keeps the key.
+    fn close_keyboard(&mut self, id: u64, observe: Observe, max_ms: u64) -> Reply {
+        self.keyboard = self.keyboard.closed();
+        let reply = self.act_saying_focus(id, Vec::new(), observe, max_ms, true);
+        with_note(reply, "closed the keyboard; the app got no key")
     }
 
     /// Whether the run's shortcut key is Cmd.
