@@ -3,8 +3,8 @@
 
 use crate::journal::{self, Journal};
 use crate::protocol::{
-    Envelope, ErrorKind, MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PROTOCOL_VERSION, Ready, Reply,
-    Request, Surface,
+    Envelope, ErrorKind, MAX_HOLD_MS, MAX_HOVERS, MAX_WAIT_MS, PINCH_SCALES, PROTOCOL_VERSION,
+    Ready, Reply, Request, Surface,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -342,6 +342,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::Scroll { max_ms, .. }
         | Request::Drag { max_ms, .. }
         | Request::Swipe { max_ms, .. }
+        | Request::Pinch { max_ms, .. }
         | Request::DropFiles { max_ms, .. }
         | Request::WaitFor { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
@@ -372,6 +373,14 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
     }
     if let Request::HoverMany { targets, .. } = request {
         check_hovers(targets.len())?;
+    }
+    if let Request::Pinch { scale, .. } = request
+        && (!PINCH_SCALES.contains(scale) || *scale == 1.0)
+    {
+        let (least, most) = (PINCH_SCALES.start(), PINCH_SCALES.end());
+        return Err(format!(
+            "scale takes {least} to {most}, above 1 to spread and below 1 to close; got {scale}"
+        ));
     }
     if let Request::Hold { ms, .. } = request
         && !(1..=MAX_HOLD_MS).contains(ms)
@@ -673,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn a_swipe_or_hold_no_finger_can_make_is_refused_without_the_ui() {
+    fn an_act_no_finger_can_make_is_refused_without_the_ui() {
         let (tx, _rx) = mpsc::channel();
         let s = shared();
         for (rest, word) in [
@@ -694,6 +703,10 @@ mod tests {
             (r#""op":"hold","ms":10001"#, "ms takes 1 to 10000"),
             (r#""op":"hold","max_ms":60001"#, "max_ms"),
             (r#""op":"tap","max_ms":60001"#, "max_ms"),
+            (r#""op":"pinch","scale":0"#, "scale takes 0.1 to 10"),
+            (r#""op":"pinch","scale":1e39"#, "scale takes 0.1 to 10"),
+            (r#""op":"pinch","scale":1"#, "scale takes 0.1 to 10"),
+            (r#""op":"pinch","scale":2,"max_ms":60001"#, "max_ms"),
         ] {
             let line = format!(
                 r#"{{"token":"t","id":1,"from":{{"ref":"w"}},"target":{{"ref":"w"}},{rest}}}"#

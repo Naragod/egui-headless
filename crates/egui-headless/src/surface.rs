@@ -94,6 +94,7 @@ fn act(request: &Request) -> Option<(&'static str, Pointer)> {
         Request::Tap { .. } => Some(("ui_tap", Pointer::Finger)),
         Request::Hold { .. } => Some(("ui_hold", Pointer::Finger)),
         Request::Swipe { .. } => Some(("ui_swipe", Pointer::Finger)),
+        Request::Pinch { .. } => Some(("ui_pinch", Pointer::Finger)),
         Request::Info
         | Request::Scene { .. }
         | Request::Edges { .. }
@@ -158,6 +159,7 @@ mod tests {
             request("tap", json!({})),
             request("hold", json!({})),
             request("swipe", json!({ "from": { "point": AT } })),
+            request("pinch", json!({ "scale": 2.0 })),
         ]
     }
 
