@@ -1438,7 +1438,7 @@ fn a_finger_drives_the_demo_app_on_a_phone() {
 fn a_phones_keyboard_covers_the_demos_note_sheet() {
     let mut mcp = Mcp::start();
     ok(mcp.call("app_start", demo_start(json!({"surface": "phone"}))));
-    let mut typing_on = |safe: bool| {
+    let typing_on = |mcp: &mut Mcp, safe: bool| {
         ok(mcp.call(
             "app_command",
             json!({"name": "sheet", "args": {"safe": safe}}),
@@ -1447,16 +1447,21 @@ fn a_phones_keyboard_covers_the_demos_note_sheet() {
         ok(mcp.call("ui_tap", json!({"ref": note, "observe": "none"})));
         ok(mcp.call("ui_scene", json!({})))
     };
-    let planted = typing_on(false);
+    let planted = typing_on(&mut mcp, false);
     let flag = planted.lines().find(|l| l.contains("UNDER_BARS"));
     let flag = flag.unwrap_or_else(|| panic!("no flag in {planted}"));
     assert!(flag.contains("keyboard covers 1 control"), "{flag}");
     assert!(flag.contains("Save note"), "{flag}");
+    let save = json!({"ref": ref_of(&planted, r#"button "Save note""#)});
+    let refused = assert_fails(&mcp.call("ui_tap", save.clone()), "bad_request:");
+    assert!(refused.contains("lies under the keyboard"), "{refused}");
 
-    let safe = typing_on(true);
+    let safe = typing_on(&mut mcp, true);
     assert!(safe.contains("keyboard from y438"), "{safe}");
     assert!(safe.contains(r#"button "Save note""#), "{safe}");
     assert!(!safe.contains("UNDER_BARS"), "{safe}");
+    let saved = ok(mcp.call("ui_tap", save));
+    assert!(saved.contains("notes saved: 1"), "{saved}");
     ok(mcp.call("app_stop", json!({})));
 }
 
