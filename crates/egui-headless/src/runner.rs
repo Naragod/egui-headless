@@ -28,6 +28,9 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// How long a tapping finger stays down: long enough to draw a pressed look, far short of
 /// egui's long press.
 const TAP: Duration = Duration::from_millis(80);
+/// The least time from a click to the next finger down, in seconds. A hand takes longer, and
+/// egui shows no tooltip for a pointer that landed within 0.1 s of a click.
+const HAND_GAP: f32 = 0.12;
 /// The longest a finger waits at a swipe's end for egui to read it as still. It takes about
 /// 100 ms.
 const STILL: Duration = Duration::from_millis(500);
@@ -706,9 +709,13 @@ impl<A: eframe::App> Runner<A> {
         }
     }
 
-    /// Puts a finger down at `at`. A mouse left on the screen goes first, in a frame of its own,
+    /// Puts a finger down at `at`, no sooner after a click than a hand could. A mouse left on the screen goes first, in a frame of its own,
     /// or egui reads the landing as a move from the mouse's place and drags by that much.
     fn land(&mut self, at: Pos2) {
+        let since = self.ctx.input(|i| i.pointer.time_since_last_click());
+        if since < HAND_GAP {
+            self.rest(Duration::from_secs_f32(HAND_GAP - since));
+        }
         if self.ctx.input(|i| i.pointer.has_pointer()) {
             let gone = vec![egui::Event::PointerGone];
             self.queue.push_back(FrameInput::events(gone));
