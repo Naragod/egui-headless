@@ -1,7 +1,8 @@
 //! Edges: the left and right edges widgets and outlined boxes share, and the ones that land a
 //! few points off a shared edge, which the eye reads as a fault in a column.
 
-use super::write::{header, kept, place, shown_words, words};
+use super::words::words;
+use super::write::{header, kept, place, shown_words};
 use super::{Filter, Scene, Widget};
 use egui::{Rangef, Rect};
 use std::fmt::Write as _;

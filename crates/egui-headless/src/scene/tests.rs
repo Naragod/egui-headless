@@ -3245,12 +3245,12 @@ fn a_small_page_or_a_small_change_keeps_the_whole_diff() {
 #[test]
 fn a_summary_row_is_cut_at_a_cell() {
     let row = format!("y8 | {}", vec![r#"label "Twelve chars""#; 20].join(" | "));
-    let cut = write::cut_row(row);
+    let cut = super::diff::cut_row(row);
     assert!(
         cut.len() < 210 && cut.ends_with(r#""Twelve chars" …"#),
         "{cut}"
     );
-    let one = write::cut_row(format!("y8 | label \"{}\"", "word ".repeat(60)));
+    let one = super::diff::cut_row(format!("y8 | label \"{}\"", "word ".repeat(60)));
     assert!(one.starts_with("y8 | label \"word word"), "{one}");
 }
 

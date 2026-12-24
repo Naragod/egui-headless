@@ -1,31 +1,18 @@
 //! The scene as text: `rows` (default), `table`, `find`, and `diff`.
 
 use super::refs::ROW_BAND;
+use super::words::{holds_words, words, words_in};
 use super::{Filter, Flag, Scene, Viewport, Widget, tooltip};
-use crate::protocol::{Format, Severity};
-use ahash::{AHashMap as HashMap, AHashSet as HashSet};
+use crate::protocol::Format;
+use ahash::AHashSet as HashSet;
 use egui::Rect;
 use std::fmt::Write as _;
 
-/// Words longer than this are cut in view; matching still reads them whole.
-const MAX_WORDS: usize = 100;
-/// More widgets than this moving by one offset fold into a single diff line.
-const MOVED_FOLD: usize = 3;
 /// The most words a `seen since last read` list prints before it counts the rest.
 const SEEN_SHOWN: usize = 20;
-/// A diff longer than this, in bytes, and longer than the whole scene comes back as a summary:
-/// past that point reading the scene costs less, and the rows read better than `+` and `-`.
-/// Under it a summary saves next to nothing.
-const SUMMARY_FLOOR: usize = 1000;
-/// The most rows a summary prints to name the page.
-const SUMMARY_ROWS: usize = 3;
-/// The longest row a summary prints, in bytes.
-const SUMMARY_ROW_BYTES: usize = 200;
+
 /// What parts a row's place and its cells.
-const CELL_GAP: &str = " | ";
-/// A summary's last line: where the rows are.
-const SUMMARY_TAIL: &str =
-    "For the rows, read ui_scene; narrow it with root or region, or use ui_find.";
+pub(super) const CELL_GAP: &str = " | ";
 
 /// The scene as text in `format`, cut to `filter`.
 pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
@@ -117,96 +104,13 @@ pub fn find_with(s: &Scene, text: &str, full: bool) -> String {
     out
 }
 
-/// Widgets that changed from `before` to `after`, keyed by ref: `+` new, `-` gone, `~` changed.
-/// A `focus` line says where keyboard focus went when it moved.
-pub fn diff(before: &Scene, after: &Scene) -> String {
-    diff_with(before, after, false)
-}
-
-/// [`diff`], with a `focus` line whether focus moved or held, as after a key press, where
-/// focus is what a key moves.
-pub fn key_diff(before: &Scene, after: &Scene) -> String {
-    diff_with(before, after, true)
-}
-
-/// Whether a diff from `before` to `after` would have a widget row to print.
-pub fn rows_differ(before: &Scene, after: &Scene) -> bool {
-    !widget_changes(before, after).lines.is_empty()
-}
-
-/// Whether a diff from `before` to `after` would have a widget row or a new flag to print.
-pub fn reads_differ(before: &Scene, after: &Scene) -> bool {
-    rows_differ(before, after) || !fresh_flags(before, after).is_empty()
-}
-
-/// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
-/// raised since `before`, the last read, on a line of its own.
-pub fn hover_card(before: &Scene, after: &Scene) -> String {
-    let mut out = tooltip::cards(after);
-    for f in fresh_flags(before, after) {
-        let severity = format!("{:?}", f.severity).to_lowercase();
-        let _ = write!(out, "\n  ! {severity} {} {}", f.kind, f.detail);
-    }
-    out
-}
-
 /// Where keyboard focus is, as a reply's line: `focus` and the widget, or `focus none`.
 pub fn focus_line(s: &Scene) -> String {
     format!("focus {}", focus_words(s))
 }
 
-fn diff_with(before: &Scene, after: &Scene, always_focus: bool) -> String {
-    let head = format!(
-        "scene {} since {} · {}\n",
-        after.header.number,
-        before.header.number,
-        motion(after)
-    );
-    let changes = widget_changes(before, after);
-    let notes = diff_notes(before, after, always_focus);
-    let fresh = fresh_flags(before, after);
-    let same = notes.is_empty() || (always_focus && diff_notes(before, after, false).is_empty());
-    if changes.lines.is_empty() && same && fresh.is_empty() {
-        return format!("{head}no changes\n{}", lines_text(&[], &notes));
-    }
-    let flags = flag_lines(&fresh, "new ");
-    let full = format!("{head}{}{flags}", lines_text(&changes.lines, &notes));
-    match full.len() > SUMMARY_FLOOR
-        && full.len() > write(after, Format::Rows, &Filter::default()).len()
-    {
-        true => format!("{head}{}{flags}{SUMMARY_TAIL}\n", summary(&changes, &notes)),
-        false => full,
-    }
-}
-
-/// The cursor, copied text, opened link, focus, and seen words lines of a diff.
-fn diff_notes(before: &Scene, after: &Scene, always_focus: bool) -> Vec<String> {
-    let mut notes = Vec::new();
-    if before.header.cursor != after.header.cursor {
-        notes.push(format!(
-            "cursor {} (was {})",
-            cursor_name(&after.header.cursor),
-            cursor_name(&before.header.cursor)
-        ));
-    }
-    notes.extend(taken_out(&after.header));
-    let (was, now) = (focus_words(before), focus_words(after));
-    match (was == now, always_focus) {
-        (false, _) => notes.push(format!("focus {now} (was {was})")),
-        (true, true) => notes.push(format!("focus {now}")),
-        (true, false) => {}
-    }
-    if !after.header.seen_since_last.is_empty() {
-        notes.push(format!(
-            "seen since last read: {}",
-            quoted_list(&after.header.seen_since_last)
-        ));
-    }
-    notes
-}
-
 /// What left the app since the last whole read: text it copied and a link it opened.
-fn taken_out(h: &super::Header) -> impl Iterator<Item = String> + use<> {
+pub(super) fn taken_out(h: &super::Header) -> impl Iterator<Item = String> + use<> {
     let copied = h
         .copied
         .as_ref()
@@ -218,164 +122,7 @@ fn taken_out(h: &super::Header) -> impl Iterator<Item = String> + use<> {
     copied.into_iter().chain(link)
 }
 
-fn lines_text(widget_lines: &[String], notes: &[String]) -> String {
-    widget_lines
-        .iter()
-        .chain(notes)
-        .map(|l| format!("{l}\n"))
-        .collect()
-}
-
-/// A diff that swapped most of the page, in short: counts, the notes, and the first rows that
-/// came or changed, to name the page.
-fn summary(changes: &Changes, notes: &[String]) -> String {
-    let counts: Vec<String> = [
-        (changes.new, "new"),
-        (changes.gone, "gone"),
-        (changes.changed, "changed"),
-    ]
-    .iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, what)| format!("{n} {what}"))
-    .collect();
-    let mut out = format!("most of the page changed: {}\n", counts.join(", "));
-    out.push_str(&lines_text(&[], notes));
-    let shown: Vec<&Widget> = changes
-        .fresh
-        .iter()
-        .copied()
-        .filter(|w| !w.hidden)
-        .collect();
-    let groups = row_groups(&shown);
-    if !groups.is_empty() {
-        out.push_str("first new or changed rows:\n");
-    }
-    for g in groups.iter().take(SUMMARY_ROWS) {
-        let _ = writeln!(out, "{}", cut_row(row_line(g, |_| false, false)));
-    }
-    out
-}
-
-/// A row cut to [`SUMMARY_ROW_BYTES`] at a cell's end where it can be, one cell at least.
-pub(super) fn cut_row(line: String) -> String {
-    if line.len() <= SUMMARY_ROW_BYTES {
-        return line;
-    }
-    let head = &line[..line.floor_char_boundary(SUMMARY_ROW_BYTES)];
-    let cells = head.find(CELL_GAP).map_or(0, |i| i + CELL_GAP.len());
-    let end = head[cells..]
-        .rfind(CELL_GAP)
-        .map_or(head.len(), |i| cells + i);
-    format!("{} …", &line[..end])
-}
-
-/// What changed between two scenes: the diff's widget lines and counts, and the widgets that
-/// came or read differently, in reading order.
-struct Changes<'a> {
-    lines: Vec<String>,
-    fresh: Vec<&'a Widget>,
-    new: usize,
-    gone: usize,
-    changed: usize,
-}
-
-/// `+` new widgets and `~` changed or resized ones in reading order, then moves, then `-`
-/// gone ones.
-fn widget_changes<'a>(before: &Scene, after: &'a Scene) -> Changes<'a> {
-    // A widget that paints nothing is not on screen: one that starts to paint, like a control
-    // shown on hover, comes as new.
-    let (before_drawn, after_drawn) = (drawn(before), drawn(after));
-    let old: HashMap<&str, &Widget> = before_drawn
-        .iter()
-        .map(|w| (w.r#ref.as_str(), *w))
-        .collect();
-    let new: HashSet<&str> = after_drawn.iter().map(|w| w.r#ref.as_str()).collect();
-    let mut c = Changes {
-        lines: Vec::new(),
-        fresh: Vec::new(),
-        new: 0,
-        gone: 0,
-        changed: 0,
-    };
-    let mut moved: Vec<(&Widget, &Widget)> = Vec::new();
-    for w in after_drawn {
-        let Some(o) = old.get(w.r#ref.as_str()) else {
-            c.lines.push(format!("+ {}", diff_line(w)));
-            c.fresh.push(w);
-            c.new += 1;
-            continue;
-        };
-        if reads_differently(o, w) {
-            c.lines
-                .push(format!("~ {}  (was {})", diff_line(w), was(o)));
-            c.fresh.push(w);
-            c.changed += 1;
-            continue;
-        }
-        if (o.rect.size() - w.rect.size()).length() > 0.5 {
-            let (ow, oh) = (o.rect.width(), o.rect.height());
-            c.lines
-                .push(format!("~ {}  (was {ow:.0}x{oh:.0})", diff_line(w)));
-            c.changed += 1;
-            continue;
-        }
-        if (o.rect.min - w.rect.min).length() > 0.5 && offset(o, w) != (0, 0) {
-            moved.push((o, w));
-        }
-    }
-    c.changed += moved.len();
-    c.lines.extend(moved_lines(&moved));
-    for w in before_drawn
-        .into_iter()
-        .filter(|w| !new.contains(w.r#ref.as_str()))
-    {
-        c.lines.push(format!("- {}", diff_line(w)));
-        c.gone += 1;
-    }
-    c
-}
-
-fn reads_differently(o: &Widget, w: &Widget) -> bool {
-    o.name != w.name
-        || o.value != w.value
-        || o.state != w.state
-        || o.hidden != w.hidden
-        || o.elided != w.elided
-}
-
-/// The widgets that draw something: one that paints nothing is not on screen.
-fn drawn(s: &Scene) -> Vec<&Widget> {
-    s.widgets.iter().filter(|w| !w.unpainted).collect()
-}
-
-/// Warnings and errors `before` did not raise.
-fn fresh_flags<'a>(before: &Scene, after: &'a Scene) -> Vec<&'a Flag> {
-    let known: HashSet<FlagKey> = before.flags.iter().map(flag_key).collect();
-    after
-        .flags
-        .iter()
-        .filter(|f| f.severity >= Severity::Warn && !known.contains(&flag_key(f)))
-        .collect()
-}
-
-type FlagKey<'a> = (&'a str, u8, &'a [String], &'a str);
-
-/// What makes a flag the same flag: its kind, severity, and widgets. Details hold places and
-/// counts that change when a row only moves, so they count only for a flag with no widgets.
-fn flag_key(f: &Flag) -> FlagKey<'_> {
-    let detail = match f.refs.is_empty() {
-        true => f.detail.as_str(),
-        false => "",
-    };
-    (f.kind, f.severity as u8, &f.refs, detail)
-}
-
-/// The pointer's look; a header with none shows the default arrow.
-fn cursor_name(cursor: &Option<String>) -> &str {
-    cursor.as_deref().unwrap_or("Default")
-}
-
-fn motion(s: &Scene) -> String {
+pub(super) fn motion(s: &Scene) -> String {
     match (s.header.settled, &s.header.moving_cause) {
         (true, _) => "settled".into(),
         (false, Some(cause)) => format!("moving ({cause})"),
@@ -429,7 +176,7 @@ fn focused(s: &Scene) -> Option<&Widget> {
 
 /// The widget that holds keyboard focus and where it is, or `none`: a focused row scrolled
 /// out of view reads only here in a whole scene.
-fn focus_words(s: &Scene) -> String {
+pub(super) fn focus_words(s: &Scene) -> String {
     let Some(w) = focused(s) else {
         return "none".to_owned();
     };
@@ -483,7 +230,7 @@ fn limits(s: &Scene) -> String {
 }
 
 /// The first [`SEEN_SHOWN`] items quoted, then a count of the rest.
-fn quoted_list(items: &[String]) -> String {
+pub(super) fn quoted_list(items: &[String]) -> String {
     let shown = items
         .iter()
         .take(SEEN_SHOWN)
@@ -494,77 +241,6 @@ fn quoted_list(items: &[String]) -> String {
         0 => shown,
         rest => format!("{shown} (+{rest} more)"),
     }
-}
-
-/// Words as shown, on one line inside quotes: cut at [`MAX_WORDS`] characters, then quotes,
-/// backslashes, tabs, line ends, and other control characters escaped, so app text can never
-/// end a quote, a cell, or a line. Marks that draw nothing drop; an icon font's private
-/// glyph prints as its code, so an icon never reads as empty words.
-pub(super) fn words(text: &str) -> String {
-    words_in(text, false)
-}
-
-/// [`words`]; with `full`, never cut.
-fn words_in(text: &str, full: bool) -> String {
-    let most = match full {
-        true => usize::MAX,
-        false => MAX_WORDS,
-    };
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars().filter(|c| !is_zero_width(*c)).take(most) {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if c.is_control() || is_private_use(c) || matches!(c, '\u{2028}' | '\u{2029}') => {
-                let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    if text
-        .chars()
-        .filter(|c| !is_zero_width(*c))
-        .nth(most)
-        .is_some()
-    {
-        out.push_str("[...]");
-    }
-    out
-}
-
-/// A mark that takes no room and draws nothing: zero-width spaces and joiners, direction
-/// marks and controls, the byte order mark, variation selectors, and a soft hyphen.
-pub(super) fn is_zero_width(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-    )
-}
-
-/// A character Unicode leaves to each font, like an icon font's glyphs.
-fn is_private_use(c: char) -> bool {
-    matches!(
-        c,
-        '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}'
-    )
-}
-
-/// `hay` holds `needle` as a reader sees them: case ignored, any run of space as one plain
-/// space, and marks that draw nothing left out.
-pub fn holds_words(hay: &str, needle: &str) -> bool {
-    fold(hay).contains(&fold(needle))
-}
-
-fn fold(text: &str) -> String {
-    let shown: String = text
-        .chars()
-        .filter(|c| !is_zero_width(*c))
-        .flat_map(char::to_lowercase)
-        .collect();
-    shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `root` holds `w`: its box holds `w`'s box, or `w` sits in the window `root` names. Two
@@ -621,7 +297,7 @@ pub(super) fn shown_words(w: &Widget) -> &str {
 }
 
 /// ` ="value"` when the widget holds a value other than its words.
-fn value_part(w: &Widget) -> String {
+pub(super) fn value_part(w: &Widget) -> String {
     value_in(w, false)
 }
 
@@ -669,7 +345,7 @@ fn states(w: &Widget, mark_hidden: bool) -> Vec<&str> {
 
 /// Widgets grouped into visual rows by their middles. A hidden widget only joins hidden
 /// widgets of its own scroll area, so a scrolled-out row never merges with a shown one.
-fn row_groups<'a>(ws: &[&'a Widget]) -> Vec<Vec<&'a Widget>> {
+pub(super) fn row_groups<'a>(ws: &[&'a Widget]) -> Vec<Vec<&'a Widget>> {
     let mut groups: Vec<Vec<&Widget>> = Vec::new();
     for w in ws {
         let cy = w.rect.center().y;
@@ -717,7 +393,7 @@ fn top_of(g: &[&Widget]) -> f32 {
     g.iter().map(|w| w.rect.min.y).fold(f32::INFINITY, f32::min)
 }
 
-fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool, full: bool) -> String {
+pub(super) fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool, full: bool) -> String {
     let cells: Vec<String> = g.iter().map(|w| cell(w, mark_hidden(w), full)).collect();
     format!("y{}{CELL_GAP}{}", whole(top_of(g)), cells.join(CELL_GAP))
 }
@@ -885,7 +561,7 @@ fn viewport_name(v: &Viewport) -> String {
     }
 }
 
-fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
+pub(super) fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
     if flags.is_empty() {
         return String::new();
     }
@@ -906,66 +582,4 @@ pub(super) fn place(r: Rect) -> String {
 /// A widget's role, words, and place, to tell a ref's widget without a read.
 pub fn at_a_glance(w: &Widget) -> String {
     format!("{} \"{}\" {}", w.role, words(shown_words(w)), place(w.rect))
-}
-
-fn diff_line(w: &Widget) -> String {
-    let state = match (w.hidden, w.state.is_empty()) {
-        (false, _) => w.state.clone(),
-        (true, true) => "hidden".to_owned(),
-        (true, false) => format!("{},hidden", w.state),
-    };
-    format!(
-        "{} {} \"{}\"{} {} {state}",
-        w.r#ref,
-        w.role,
-        words(shown_words(w)),
-        value_part(w),
-        place(w.rect)
-    )
-    .trim_end()
-    .to_owned()
-}
-
-/// What a changed widget read before: its words, value, and state.
-fn was(o: &Widget) -> String {
-    let mut parts = vec![format!("\"{}\"", words(shown_words(o)))];
-    let value = value_part(o);
-    if !value.is_empty() {
-        parts.push(value.trim_start().to_owned());
-    }
-    if !o.state.is_empty() {
-        parts.push(o.state.clone());
-    }
-    if o.hidden {
-        parts.push("hidden".into());
-    }
-    parts.join(" ")
-}
-
-/// A scroll moves every row by one offset; say so once rather than once a row.
-/// How far a widget moved, in whole points.
-fn offset(from: &Widget, to: &Widget) -> (i32, i32) {
-    let by = to.rect.min - from.rect.min;
-    (by.x.round() as i32, by.y.round() as i32)
-}
-
-fn moved_lines(moved: &[(&Widget, &Widget)]) -> Vec<String> {
-    let mut by_offset: HashMap<(i32, i32), Vec<&Widget>> = HashMap::new();
-    for (o, w) in moved {
-        by_offset.entry(offset(o, w)).or_default().push(w);
-    }
-    let mut groups: Vec<((i32, i32), Vec<&Widget>)> = by_offset.into_iter().collect();
-    groups.sort_by_key(|(d, ws)| (std::cmp::Reverse(ws.len()), *d));
-    let mut out = Vec::new();
-    for ((dx, dy), ws) in groups {
-        if ws.len() > MOVED_FOLD {
-            out.push(format!("~ {} widgets moved by {dx},{dy}", ws.len()));
-            continue;
-        }
-        out.extend(
-            ws.iter()
-                .map(|w| format!("~ {}  (moved by {dx},{dy})", diff_line(w))),
-        );
-    }
-    out
 }
