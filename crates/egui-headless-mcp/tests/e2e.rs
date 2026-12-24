@@ -207,6 +207,14 @@ impl Mcp {
         mcp
     }
 
+    /// A server with the fake app running.
+    fn with_fake_app() -> Self {
+        let mut mcp = Self::start();
+        let started = text(&mcp.call("app_start", fake(json!({}))));
+        assert!(started.starts_with("ready:"), "{started}");
+        mcp
+    }
+
     fn send(&mut self, message: Value) {
         let stdin = self.stdin.as_mut().expect("stdin open");
         writeln!(stdin, "{message}").expect("write");
@@ -318,6 +326,21 @@ fn fake(env: Value) -> Value {
     })
 }
 
+/// The fake app started outside the server, up once `ready_file` is written.
+fn run_fake_app(ready_file: &std::path::Path) -> Child {
+    let app = Command::new(std::env::current_exe().expect("exe"))
+        .args(FAKE_APP_ARGS)
+        .env("FAKE_APP", "1")
+        .env(READY_ENV, ready_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("spawn app");
+    let ready = poll_until(Duration::from_secs(20), || ready_file.exists());
+    assert!(ready, "the fake app wrote no ready file");
+    app
+}
+
 fn pid_alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks that the process exists.
     unsafe { libc::kill(pid, 0) == 0 }
@@ -325,9 +348,8 @@ fn pid_alive(pid: i32) -> bool {
 
 /// Asserts an app and the child it started both end soon after `cause`.
 fn assert_gone((app, grandchild): (i32, i32), cause: &str) {
-    let gone = |pid| poll_until(Duration::from_secs(3), || !pid_alive(pid));
-    assert!(gone(app), "the app outlived {cause}");
-    assert!(gone(grandchild), "the app's child outlived {cause}");
+    assert_pid_gone(app, cause);
+    assert_pid_gone(grandchild, cause);
 }
 
 fn read_pids(file: &std::path::Path) -> (i32, i32) {
@@ -665,15 +687,7 @@ fn refuses_an_app_on_another_wire_version() {
 fn attaches_to_a_running_app_and_lets_it_go() {
     let dir = tempfile::tempdir().expect("dir");
     let ready_file = dir.path().join("ready.json");
-    let mut app = Command::new(std::env::current_exe().expect("exe"))
-        .args(FAKE_APP_ARGS)
-        .env("FAKE_APP", "1")
-        .env(READY_ENV, &ready_file)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .expect("spawn app");
-    poll_until(Duration::from_secs(20), || ready_file.exists());
+    let mut app = run_fake_app(&ready_file);
     let mut mcp = Mcp::start();
     let attached = text(&mcp.call(
         "app_attach",
@@ -742,8 +756,7 @@ fn an_app_that_takes_no_surface_is_refused_when_its_build_outlasts_the_start() {
 
 #[test]
 fn a_swipe_from_a_point_written_wrong_says_how_to_write_it() {
-    let mut mcp = Mcp::start();
-    mcp.call("app_start", fake(json!({})));
+    let mut mcp = Mcp::with_fake_app();
     let wrong = mcp.call("ui_swipe", json!({"from": {"x": 5, "y": 5}, "dy": -100}));
     let said = wrong.to_string();
     assert!(
@@ -754,8 +767,7 @@ fn a_swipe_from_a_point_written_wrong_says_how_to_write_it() {
 
 #[test]
 fn finger_tools_send_their_acts_and_a_batch_keeps_what_a_hold_showed() {
-    let mut mcp = Mcp::start();
-    mcp.call("app_start", fake(json!({})));
+    let mut mcp = Mcp::with_fake_app();
     for (tool, args, op) in [
         ("ui_tap", json!({"ref": "w1"}), "tap"),
         ("ui_swipe", json!({"from": "w1", "dy": -300}), "swipe"),
@@ -784,8 +796,7 @@ fn click(r: &str) -> Value {
 
 #[test]
 fn a_failed_batch_says_which_steps_ran_and_what_they_changed() {
-    let mut mcp = Mcp::start();
-    mcp.call("app_start", fake(json!({})));
+    let mut mcp = Mcp::with_fake_app();
     let mut run = |args: Value| text(&mcp.call("ui_batch", args));
     let gone =
         "ref_gone: step 2 of 3: wgone is gone; same words: w2bcd\nstep 1 ran; step 3 did not";
@@ -828,8 +839,7 @@ fn a_failed_batch_says_which_steps_ran_and_what_they_changed() {
 
 #[test]
 fn a_batch_that_ends_in_a_wait_still_shows_what_its_steps_changed() {
-    let mut mcp = Mcp::start();
-    mcp.call("app_start", fake(json!({})));
+    let mut mcp = Mcp::with_fake_app();
     let wait = json!({"tool": "ui_wait_for", "text": "Saved"});
     let steps = json!({"steps": [click("w1"), wait]});
     let reply = text(&mcp.call("ui_batch", steps));
@@ -873,15 +883,7 @@ fn an_attach_that_takes_a_name_ends_the_app_that_had_it() {
     let dir = tempfile::tempdir().expect("dir");
     let pids_file = dir.path().join("pids");
     let ready_file = dir.path().join("ready.json");
-    let mut other = Command::new(std::env::current_exe().expect("exe"))
-        .args(FAKE_APP_ARGS)
-        .env("FAKE_APP", "1")
-        .env(READY_ENV, &ready_file)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .expect("spawn app");
-    poll_until(Duration::from_secs(20), || ready_file.exists());
+    let mut other = run_fake_app(&ready_file);
     let mut mcp = Mcp::start();
     mcp.call(
         "app_start",
@@ -1026,6 +1028,27 @@ fn start_and_call_overhead_stay_small() {
     assert!(p95 < Duration::from_millis(100), "p95 {p95:?}");
 }
 
+/// The text of a call that has to succeed.
+fn ok(result: Value) -> String {
+    assert!(!is_error(&result), "{result}");
+    text(&result)
+}
+
+/// Start arguments for the demo app, built from this repo, with `extra` ones added.
+fn demo_start(extra: Value) -> Value {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut args = json!({
+        "command": "cargo",
+        "args": ["run", "--example", "demo"],
+        "cwd": root.display().to_string(),
+        "wait_s": 600
+    });
+    args.as_object_mut()
+        .expect("object")
+        .extend(extra.as_object().expect("object").clone());
+    args
+}
+
 /// The ref a scene gives `what`, like `button "Help"`.
 fn ref_of(scene: &str, what: &str) -> String {
     let at = scene
@@ -1043,22 +1066,14 @@ fn keys_seen(read: &str) -> u64 {
 }
 
 /// Every tool against the real demo app:
-/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored demo`.
+/// `cargo test -p egui-headless-mcp --test e2e -- --ignored demo`.
 #[test]
-#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+#[ignore = "needs the demo app and a GPU adapter"]
 fn drives_the_demo_app() {
-    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
-        return;
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().expect("dir");
     let mut mcp = Mcp::start();
-    let ok = |result: Value| {
-        assert!(!is_error(&result), "{result}");
-        text(&result)
-    };
 
-    let started = ok(mcp.call("app_start", json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "wait_s": 600})));
+    let started = ok(mcp.call("app_start", demo_start(json!({}))));
     assert!(
         started.starts_with("ready: demo") && started.contains("command seed"),
         "{started}"
@@ -1202,24 +1217,13 @@ fn drives_the_demo_app() {
     assert!(ok(mcp.call("app_stop", json!({}))).starts_with("stopped demo"));
 }
 
-/// The design reads against the real demo: tooltips, a hover card, a hover wall, a hover fade, full words,
-/// edges, a row that is one button, region pictures, and the header's pixels:
-/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
 /// A phone run end to end: its screen, a tap, a held tooltip in a batch, a swipe down the list,
 /// and a mouse turned away.
 #[test]
-#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+#[ignore = "needs the demo app and a GPU adapter"]
 fn a_finger_drives_the_demo_app_on_a_phone() {
-    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
-        return;
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut mcp = Mcp::start();
-    let ok = |result: Value| {
-        assert!(!is_error(&result), "{result}");
-        text(&result)
-    };
-    ok(mcp.call("app_start", json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "surface": "phone", "wait_s": 600})));
+    ok(mcp.call("app_start", demo_start(json!({"surface": "phone"}))));
     ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 40}})));
     let scene = ok(mcp.call("ui_scene", json!({})));
     assert!(scene.contains(" · phone · 360x780 pt"), "{scene}");
@@ -1245,20 +1249,15 @@ fn a_finger_drives_the_demo_app_on_a_phone() {
     ok(mcp.call("app_stop", json!({})));
 }
 
+/// The design reads against the real demo: tooltips, a hover card, a hover wall, a hover fade,
+/// full words, edges, a row that is one button, region pictures, and the header's pixels:
+/// `cargo test -p egui-headless-mcp --test e2e -- --ignored design_reads`.
 #[test]
-#[ignore = "needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+#[ignore = "needs the demo app and a GPU adapter"]
 fn design_reads_on_the_demo_app() {
-    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
-        return;
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().expect("dir");
     let mut mcp = Mcp::start();
-    let ok = |result: Value| {
-        assert!(!is_error(&result), "{result}");
-        text(&result)
-    };
-    let start = json!({"command": "cargo", "args": ["run", "--example", "demo"], "cwd": root.display().to_string(), "size": [640, 480], "wait_s": 600});
+    let start = demo_start(json!({"size": [640, 480]}));
     ok(mcp.call("app_start", start.clone()));
     ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 6}})));
     let scene = ok(mcp.call("ui_scene", json!({})));
@@ -1409,10 +1408,8 @@ fn design_reads_on_the_demo_app() {
 /// The demo walk for [`measures_reply_sizes`]: a seeded list, then the steps an agent takes
 /// most, with two that swap most of the page (clear, then seed again).
 fn demo_walk() -> Value {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     json!({
-        "start": {"command": "cargo", "args": ["run", "--example", "demo"],
-                  "cwd": root.display().to_string(), "size": [640, 480], "wait_s": 600},
+        "start": demo_start(json!({"size": [640, 480]})),
         "steps": [
             {"name": "seed 20", "tool": "app_command", "args": {"name": "seed", "args": {"n": 20}}},
             {"name": "hover Help", "tool": "ui_hover", "on": r#"button "Help""#},
@@ -1465,14 +1462,11 @@ fn median(mut v: Vec<usize>) -> usize {
 /// instructions it reads at setup, a whole scene, an action's reply, and a reply to an action
 /// that swapped most of the page. Each step's reply is followed by one whole scene, which
 /// also serves the next step's refs.
-/// `EGUI_HEADLESS_DEMO=1 cargo test -p egui-headless-mcp --test e2e -- --ignored measures --nocapture`;
+/// `cargo test -p egui-headless-mcp --test e2e -- --ignored measures --nocapture`;
 /// `EGUI_HEADLESS_WALK=walk.json` walks another app with the same shape as [`demo_walk`].
 #[test]
-#[ignore = "a measurement; needs the demo app and a GPU adapter; set EGUI_HEADLESS_DEMO=1"]
+#[ignore = "a measurement; needs the demo app and a GPU adapter"]
 fn measures_reply_sizes() {
-    if std::env::var("EGUI_HEADLESS_DEMO").is_err() {
-        return;
-    }
     let walk = match std::env::var("EGUI_HEADLESS_WALK") {
         Ok(path) => {
             serde_json::from_str(&std::fs::read_to_string(path).expect("walk")).expect("json")
@@ -1482,10 +1476,6 @@ fn measures_reply_sizes() {
     let mut mcp = Mcp::start();
     let tools = mcp.request("tools/list", json!({})).to_string().len();
     let init = mcp.init["instructions"].as_str().unwrap_or("").len();
-    let ok = |result: Value| {
-        assert!(!is_error(&result), "{result}");
-        text(&result)
-    };
     ok(mcp.call("app_start", walk["start"].clone()));
     let mut scene = ok(mcp.call("ui_scene", json!({})));
     let (mut scenes, mut replies, mut swaps) = (vec![scene.len()], Vec::new(), Vec::new());
