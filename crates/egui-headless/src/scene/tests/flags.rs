@@ -249,7 +249,7 @@ fn words_drawn_with_no_visible_ink_neither_print_nor_flag() {
         assert_eq!(runs, ["Page words"], "{rest:?}");
         let faint = kinds(&s, "LOW_CONTRAST");
         assert!(faint.is_empty(), "{rest:?} {faint:?}");
-        let open = s.widgets.iter().find(|w| w.name == "Open").expect("Open");
+        let open = named(&s, "Open");
         assert_eq!(open.unpainted, rest == Color32::TRANSPARENT, "{rest:?}");
     }
     let gray = quiet_button(Color32::from_gray(160));
@@ -733,14 +733,10 @@ fn controls_under_a_modal_read_covered_and_one_flag_counts_the_live_ones() {
     let s = page_under_modal();
     let text = rows(&s);
     for name in ["Savings", "Edit", "Archive", "Goal 0", "Goal 5"] {
-        let w = s.widgets.iter().find(|w| w.name == name).expect(name);
+        let w = named(&s, name);
         assert!(w.covered, "{name}: {text}");
     }
-    let delete = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Delete")
-        .expect("Delete");
+    let delete = named(&s, "Delete");
     assert!(!delete.covered, "{text}");
     let flags = kinds(&s, "COVERED");
     assert_eq!(flags.len(), 1, "{flags:?}");
@@ -789,19 +785,10 @@ fn rows_under_palette(backdrop: bool) -> Scene {
 fn controls_mostly_under_a_popup_that_takes_the_pointer_read_covered() {
     let s = rows_under_palette(false);
     let text = rows(&s);
-    let charge = |i: usize| {
-        s.widgets
-            .iter()
-            .find(|w| w.name == format!("Charge {i}"))
-            .expect("a row")
-    };
+    let charge = |i: usize| named(&s, &format!("Charge {i}"));
     assert!(charge(2).covered, "{text}");
     assert!(!charge(7).covered, "{text}");
-    let export = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Export")
-        .expect("Export");
+    let export = named(&s, "Export");
     assert!(!export.covered, "{text}");
 }
 
@@ -813,11 +800,7 @@ fn controls_under_a_backdrop_that_takes_every_click_read_covered() {
         let row = s.widgets.iter().find(|w| w.name == format!("Charge {i}"));
         assert!(row.expect("a row").covered, "Charge {i}: {text}");
     }
-    let export = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Export")
-        .expect("Export");
+    let export = named(&s, "Export");
     assert!(!export.covered, "{text}");
     let flags = kinds(&s, "COVERED");
     let fold: Vec<&String> = flags
@@ -889,11 +872,7 @@ fn a_window_keeps_its_words_from_a_click_area_under_it() {
                 );
             });
     });
-    let saved = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Saved to disk")
-        .expect("the window's words");
+    let saved = named(&s, "Saved to disk");
     assert_eq!(saved.role, "text", "{}", rows(&s));
     assert!(
         saved
@@ -1081,7 +1060,7 @@ fn modal_over_painted_cells() -> Scene {
 fn a_modals_button_over_page_words_is_not_covered_and_the_words_are() {
     let s = modal_over_painted_cells();
     let text = rows(&s);
-    let done = s.widgets.iter().find(|w| w.name == "Done").expect("Done");
+    let done = named(&s, "Done");
     let row = s
         .widgets
         .iter()

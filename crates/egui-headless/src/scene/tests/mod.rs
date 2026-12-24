@@ -46,6 +46,11 @@ fn kinds(s: &Scene, kind: &str) -> Vec<(Severity, String)> {
         .collect()
 }
 
+fn named<'a>(s: &'a Scene, name: &str) -> &'a Widget {
+    let found = s.widgets.iter().find(|w| w.name == name);
+    found.unwrap_or_else(|| panic!("no {name:?} in\n{}", rows(s)))
+}
+
 fn put_label(ui: &mut egui::Ui, rect: Rect, label: Label) {
     put(ui, rect, Layout::left_to_right(Align::Center), label);
 }

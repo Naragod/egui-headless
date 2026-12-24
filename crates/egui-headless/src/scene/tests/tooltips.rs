@@ -21,7 +21,7 @@ fn a_tooltip_reads_as_a_block_with_its_size_and_anchor() {
     assert_eq!(s.tooltips.len(), 1, "{:?}", s.tooltips);
     let tip = &s.tooltips[0];
     assert_eq!((tip.lines, tip.lead.as_str()), (2, "Opens a short guide"));
-    let help = s.widgets.iter().find(|w| w.name == "Help").expect("Help");
+    let help = named(&s, "Help");
     assert_eq!(
         tip.anchor,
         Anchor::Widget(s.widgets.iter().position(|w| w.name == "Help").expect("i"))
@@ -219,14 +219,14 @@ fn a_tooltip_over_the_page_beside_what_it_explains_is_no_fault() {
         "{:?}",
         kinds(&s, "COVERED")
     );
-    let save = s.widgets.iter().find(|w| w.name == "Save").expect("Save");
+    let save = named(&s, "Save");
     assert!(save.covered, "a click on it would still land on the card");
 }
 
 #[test]
 fn a_tooltip_over_the_widget_it_explains_reads_covered() {
     let s = card_at(pos2(5.0, 5.0));
-    let help = s.widgets.iter().find(|w| w.name == "Help").expect("Help");
+    let help = named(&s, "Help");
     let covered = kinds(&s, "COVERED");
     assert_eq!(covered.len(), 1, "{covered:?}");
     assert!(

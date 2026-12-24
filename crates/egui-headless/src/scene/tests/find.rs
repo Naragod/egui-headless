@@ -18,11 +18,7 @@ fn find_reaches_a_hidden_row_and_marks_it() {
 #[test]
 fn find_by_an_exact_ref_returns_its_row() {
     let s = task_list(&["Pay rent", "Buy milk"]);
-    let delete = s
-        .widgets
-        .iter()
-        .find(|w| w.name == "Delete")
-        .expect("a delete button");
+    let delete = named(&s, "Delete");
     let hit = find(&s, &delete.r#ref);
     let rows: Vec<&str> = hit.lines().skip(1).collect();
     assert_eq!(rows.len(), 1, "{hit}");

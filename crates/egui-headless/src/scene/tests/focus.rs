@@ -2,6 +2,11 @@
 
 use super::*;
 
+fn focused(s: &Scene) -> &Widget {
+    let found = s.widgets.iter().find(|w| w.has_state("focused"));
+    found.expect("a focused widget")
+}
+
 #[test]
 fn the_header_names_the_focused_widget_even_out_of_view() {
     let s = scene(|ui| {
@@ -17,11 +22,7 @@ fn the_header_names_the_focused_widget_even_out_of_view() {
             }
         });
     });
-    let delete = s
-        .widgets
-        .iter()
-        .find(|w| w.state.contains("focused"))
-        .expect("a focused widget");
+    let delete = focused(&s);
     let head = rows(&s).lines().next().unwrap_or_default().to_owned();
     let want = format!(
         "focus {} button \"Delete\" (hidden, in the list at y0-100)",
@@ -46,10 +47,7 @@ fn a_diff_says_where_focus_moved_and_stays_quiet_when_it_holds() {
     let none = numbered(focus_on(None), 1);
     let first = numbered(focus_on(Some(0)), 2);
     let last = numbered(focus_on(Some(2)), 3);
-    let (a, b) = (ref_of(&first, "Delete"), {
-        let w = last.widgets.iter().find(|w| w.state.contains("focused"));
-        w.expect("focus").r#ref.clone()
-    });
+    let (a, b) = (ref_of(&first, "Delete"), &focused(&last).r#ref);
     let moved = diff(&none, &first);
     assert!(
         moved.contains(&format!("focus {a} button \"Delete\" (was none)\n")),
@@ -75,19 +73,13 @@ fn a_diff_says_where_focus_moved_and_stays_quiet_when_it_holds() {
 fn the_table_names_the_focused_widget_in_its_header_and_its_line() {
     let s = focus_on(Some(1));
     let text = write(&s, Format::Table, &Filter::default());
-    let r = s
-        .widgets
-        .iter()
-        .find(|w| w.state.contains("focused"))
-        .expect("focus")
-        .r#ref
-        .clone();
+    let r = &focused(&s).r#ref;
     let head = text.lines().next().unwrap_or_default();
     assert!(
         head.contains(&format!("focus {r} button \"Delete\"")),
         "{text}"
     );
-    let line = text.lines().find(|l| l.starts_with(&r)).expect("its line");
+    let line = text.lines().find(|l| l.starts_with(r)).expect("its line");
     assert!(line.contains("\tfocused\t"), "{text}");
 }
 

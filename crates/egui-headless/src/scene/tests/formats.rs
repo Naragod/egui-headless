@@ -203,7 +203,7 @@ fn root_reads_one_of_two_windows_with_the_same_title() {
                 .show(ui.ctx(), |ui| ui.label(words));
         }
     });
-    let first = s.widgets.iter().find(|w| w.name == "First").expect("words");
+    let first = named(&s, "First");
     let card = s
         .widgets
         .iter()
@@ -270,13 +270,7 @@ fn region_reads_only_rows_whose_middle_lies_in_it() {
             ui.label(format!("Line {i}"));
         }
     });
-    let line = |i: usize| {
-        s.widgets
-            .iter()
-            .find(|w| w.name == format!("Line {i}"))
-            .expect("a line")
-            .rect
-    };
+    let line = |i: usize| named(&s, &format!("Line {i}")).rect;
     // From just past line 2's middle to just past line 4's: line 2 pokes in, line 5 does not.
     let top = line(2).center().y + 1.0;
     let region = Rect::from_x_y_ranges(0.0..=400.0, top..=line(4).center().y + 1.0);
