@@ -225,11 +225,7 @@ impl<A: eframe::App> Runner<A> {
 
     /// Sleeps until the display's next frame.
     pub(super) fn pace(&self) {
-        let next = self.last_step + FRAME;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        }
+        sleep_until(self.last_step + FRAME, Instant::now, std::thread::sleep);
     }
 
     /// Runs the queued input, one frame each.
@@ -318,6 +314,23 @@ impl<A: eframe::App> Runner<A> {
     }
 }
 
+/// Sleeps until `end` by the clock `now`. macOS lets a sleep run over by a share of its
+/// length: a third on a laptop, five times over on a virtual machine. So this sleeps an eighth
+/// of what is left, again and again, and spins at the last.
+fn sleep_until(end: Instant, now: impl Fn() -> Instant, sleep: impl Fn(Duration)) {
+    loop {
+        let left = end.saturating_duration_since(now());
+        if left.is_zero() {
+            return;
+        }
+        if left < Duration::from_millis(1) {
+            std::hint::spin_loop();
+            continue;
+        }
+        sleep(left / 8);
+    }
+}
+
 /// Sets the next frame's time on each repaint request, and wakes the loop when the request
 /// comes from another thread. The UI thread checks the deadline itself after each frame.
 pub(super) fn wake_on_repaint(ctx: &egui::Context, deadline: Deadline, tx: Sender<Msg>) {
@@ -382,5 +395,25 @@ fn journal_viewport_commands(
             };
             journal.push("viewport", text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_wait_ends_on_time_though_each_sleep_runs_over() {
+        let start = Instant::now();
+        let clock = Cell::new(start);
+        let now = || {
+            clock.set(clock.get() + Duration::from_micros(1));
+            clock.get()
+        };
+        let sleep = |time: Duration| clock.set(clock.get() + time * 5);
+        sleep_until(start + FRAME, now, sleep);
+        let late = clock.get() - (start + FRAME);
+        assert!(late < Duration::from_micros(10), "{late:?}");
     }
 }
