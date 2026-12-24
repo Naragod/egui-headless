@@ -1047,6 +1047,41 @@ fn an_attach_that_takes_a_name_ends_the_app_that_had_it() {
 }
 
 #[test]
+fn an_attach_to_the_servers_own_app_leaves_it_running() {
+    let mut mcp = Mcp::with_fake_app();
+    let list = text(&mcp.call("app_list", json!({})));
+    let ready_file = log_folder(&list).join("ready.json");
+    let attach = json!({"app": "fake", "ready_file": ready_file.display().to_string()});
+    assert_fails(&mcp.call("app_attach", attach), "refused:");
+    ok(mcp.call("ui_find", json!({"text": "x"})));
+}
+
+#[test]
+fn a_start_does_not_wait_on_an_attach_to_an_app_that_never_answers() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mute = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let ready = json!({
+        "egui_headless": PROTOCOL_VERSION, "addr": mute.local_addr().expect("addr").to_string(),
+        "token": "t", "pid": std::process::id(), "app": "mute",
+    });
+    let ready_file = dir.path().join("ready.json");
+    std::fs::write(&ready_file, ready.to_string()).expect("write");
+    let mut mcp = Mcp::start();
+    mcp.next_id += 1;
+    let id = mcp.next_id;
+    let params = json!({"name": "app_attach", "arguments": {"ready_file": ready_file}});
+    mcp.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}));
+    std::thread::sleep(Duration::from_millis(300));
+    let began = Instant::now();
+    ok(mcp.call("app_start", named("one")));
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
 fn two_starts_at_once_leave_no_app_behind() {
     let mut mcp = Mcp::start();
     let args = fake(json!({"FAKE_IGNORE_STDIN": "1"}));

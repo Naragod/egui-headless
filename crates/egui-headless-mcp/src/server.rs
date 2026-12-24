@@ -13,7 +13,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 
-use crate::apps::Apps;
+use crate::apps::{App, Apps};
 use crate::args::*;
 use crate::batch::{BatchArgs, batch_read, batch_requests};
 use crate::outcome::{
@@ -49,6 +49,13 @@ fn step_said(index: usize, request: &Request, reply: &str) -> Option<String> {
         Request::PressKey { .. } => Some(key_stop(index, reply)),
         _ => act_lines(index, reply),
     }
+}
+
+/// The reply to a batch's own read; `None` when it asked for none, or the app gave none, as one
+/// on an older crate.
+async fn read_after(app: &App, read: Option<&Request>) -> Option<Reply> {
+    let reply = app.send(read?).await.ok()?;
+    reply.ok.then_some(reply)
 }
 
 impl Server {
@@ -93,7 +100,7 @@ impl Server {
     ) -> CallToolResult {
         // The default app can change on the way, and every step goes to the same one.
         let app = match self.apps.pick(app.as_deref()) {
-            Ok(app) => Some(app.name.clone()),
+            Ok(app) => app,
             Err(fail) => return fail_result(fail),
         };
         let total = requests.len();
@@ -103,12 +110,12 @@ impl Server {
             if cancelled() {
                 return text_result("cancelled");
             }
-            let sent = self.apps.call(app.as_deref(), request).await;
+            let sent = app.send(request).await;
             let reply = match sent {
                 Ok(reply) if reply.ok => reply,
                 Ok(reply) => {
                     let after = match i > 0 && reply.error != Some(ErrorKind::UiBlocked) {
-                        true => self.read_after(app.as_deref(), read.as_ref()).await,
+                        true => read_after(&app, read.as_ref()).await,
                         false => None,
                     };
                     let after = after.map_or(After::Unread, |read| After::Read(read.text));
@@ -124,20 +131,13 @@ impl Server {
             last = Some(reply);
         }
         if let Some(Request::WaitFor { text, .. }) = requests.last()
-            && let Some(changes) = self.read_after(app.as_deref(), read.as_ref()).await
+            && let Some(changes) = read_after(&app, read.as_ref()).await
         {
             said.push(format!("step {total} found \"{text}\""));
             last = Some(changes);
         }
         last.map(|reply| reply_result(with_lines_ahead(reply, &said)))
             .unwrap_or_else(|| text_result("no steps"))
-    }
-
-    /// The reply to a batch's own read; `None` when it asked for none, or the app gave none, as
-    /// one on an older crate.
-    async fn read_after(&self, app: Option<&str>, read: Option<&Request>) -> Option<Reply> {
-        let reply = self.apps.call(app, read?).await.ok()?;
-        reply.ok.then_some(reply)
     }
 }
 
