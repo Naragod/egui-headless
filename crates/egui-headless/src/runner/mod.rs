@@ -9,6 +9,7 @@ mod picture;
 mod reads;
 mod render;
 mod reply;
+mod wait;
 
 use crate::app::Command;
 use crate::bars::{self, Bars, SafeArea};
@@ -36,7 +37,8 @@ use reply::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
+use wait::Wanted;
 
 type Deadline = Arc<Mutex<Option<Instant>>>;
 
@@ -685,38 +687,6 @@ impl<A: eframe::App> Runner<A> {
             result,
         ))
     }
-
-    fn wait_for(
-        &mut self,
-        id: u64,
-        wanted: &Wanted,
-        observe: Observe,
-        max_ms: u64,
-    ) -> Result<Reply, Reply> {
-        let end = Instant::now() + Duration::from_millis(max_ms);
-        loop {
-            self.step_if_due();
-            if self.latest.widgets.iter().any(|w| wanted.matches(w)) {
-                let settled = !self.repaint_soon();
-                return Ok(match observe {
-                    Observe::Diff => {
-                        let s = self.rebase(settled);
-                        read_reply(id, scene::find(&s, wanted.text), &s)
-                    }
-                    Observe::None | Observe::Scene => self.observed(id, observe, settled, false),
-                });
-            }
-            if Instant::now() >= end {
-                return Err(Reply::err(
-                    id,
-                    ErrorKind::Timeout,
-                    format!("{} after {max_ms} ms", wanted.missing()),
-                ));
-            }
-            self.pace();
-            self.step();
-        }
-    }
 }
 
 /// Why a resize took another size than the one asked for.
@@ -734,46 +704,6 @@ fn kept_note(asked: egui::Vec2, got: egui::Vec2) -> String {
 /// A region `[x, y, w, h]` from the wire as a box.
 fn region_rect([x, y, w, h]: [f32; 4]) -> Rect {
     Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
-}
-
-/// What a wait looks for: words, and the role and the box they must show in.
-struct Wanted<'a> {
-    text: &'a str,
-    role: Option<&'a str>,
-    region: Option<Rect>,
-}
-
-impl Wanted<'_> {
-    /// A shown widget that draws something, whose words or value hold the text, case
-    /// ignored, with the role and in the box asked for. Every drawn word is some widget's.
-    fn matches(&self, w: &Widget) -> bool {
-        let holds = [&w.name, &w.value]
-            .iter()
-            .any(|v| scene::holds_words(v, self.text));
-        holds
-            && !w.hidden
-            && !w.unpainted
-            && self.role.is_none_or(|r| w.role == r)
-            && self.region.is_none_or(|g| w.lies_in(g))
-    }
-
-    /// What no widget showed, in words.
-    fn missing(&self) -> String {
-        let what = self.role.unwrap_or("widget");
-        let place = self
-            .region
-            .map(|g| {
-                format!(
-                    " in [{:.0}, {:.0}, {:.0}, {:.0}]",
-                    g.min.x,
-                    g.min.y,
-                    g.width(),
-                    g.height()
-                )
-            })
-            .unwrap_or_default();
-        format!("no shown {what}{place} held \"{}\"", self.text)
-    }
 }
 
 #[cfg(test)]
