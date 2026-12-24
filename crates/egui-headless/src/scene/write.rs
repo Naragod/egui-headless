@@ -13,14 +13,16 @@ const MAX_WORDS: usize = 100;
 const MOVED_FOLD: usize = 3;
 /// The most words a `seen since last read` list prints before it counts the rest.
 const SEEN_SHOWN: usize = 20;
-/// A diff longer than this, in chars, and longer than the whole scene comes back as a summary:
+/// A diff longer than this, in bytes, and longer than the whole scene comes back as a summary:
 /// past that point reading the scene costs less, and the rows read better than `+` and `-`.
 /// Under it a summary saves next to nothing.
 const SUMMARY_FLOOR: usize = 1000;
 /// The most rows a summary prints to name the page.
 const SUMMARY_ROWS: usize = 3;
-/// The longest row a summary prints, in chars.
-const SUMMARY_ROW_CHARS: usize = 200;
+/// The longest row a summary prints, in bytes.
+const SUMMARY_ROW_BYTES: usize = 200;
+/// What parts a row's place and its cells.
+const CELL_GAP: &str = " | ";
 /// A summary's last line: where the rows are.
 const SUMMARY_TAIL: &str =
     "For the rows, read ui_scene; narrow it with root or region, or use ui_find.";
@@ -254,13 +256,16 @@ fn summary(changes: &Changes, notes: &[String]) -> String {
     out
 }
 
-/// A row cut to [`SUMMARY_ROW_CHARS`] at a cell's end where it can be.
+/// A row cut to [`SUMMARY_ROW_BYTES`] at a cell's end where it can be, one cell at least.
 pub(super) fn cut_row(line: String) -> String {
-    if line.len() <= SUMMARY_ROW_CHARS {
+    if line.len() <= SUMMARY_ROW_BYTES {
         return line;
     }
-    let head = &line[..line.floor_char_boundary(SUMMARY_ROW_CHARS)];
-    let end = head.rfind(" | ").unwrap_or(head.len());
+    let head = &line[..line.floor_char_boundary(SUMMARY_ROW_BYTES)];
+    let cells = head.find(CELL_GAP).map_or(0, |i| i + CELL_GAP.len());
+    let end = head[cells..]
+        .rfind(CELL_GAP)
+        .map_or(head.len(), |i| cells + i);
     format!("{} …", &line[..end])
 }
 
@@ -707,7 +712,7 @@ fn top_of(g: &[&Widget]) -> f32 {
 
 fn row_line(g: &[&Widget], mark_hidden: impl Fn(&Widget) -> bool, full: bool) -> String {
     let cells: Vec<String> = g.iter().map(|w| cell(w, mark_hidden(w), full)).collect();
-    format!("y{:.0} | {}", top_of(g), cells.join(" | "))
+    format!("y{:.0}{CELL_GAP}{}", top_of(g), cells.join(CELL_GAP))
 }
 
 fn rows(ws: &[&Widget], full: bool) -> String {
