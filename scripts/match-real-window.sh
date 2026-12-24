@@ -21,7 +21,7 @@
 # Environment set before the script reaches both halves, so app settings go there.
 set -euo pipefail
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 shot_env="" size="1280x780" clicks="" theme="" scale="" out="" offscreen_only=0
 while [[ $# -gt 0 ]]; do
