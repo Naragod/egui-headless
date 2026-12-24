@@ -201,7 +201,8 @@ impl Client {
 
     /// Sends a raw line; `None` when the app closed the connection.
     pub fn send_line(&mut self, line: &str) -> Option<Reply> {
-        writeln!(self.writer, "{line}").ok()?;
+        // One write: a newline sent apart can wait 40 ms for Linux to confirm the text.
+        self.writer.write_all(format!("{line}\n").as_bytes()).ok()?;
         let mut text = String::new();
         match self.reader.read_line(&mut text) {
             Ok(0) | Err(_) => None,

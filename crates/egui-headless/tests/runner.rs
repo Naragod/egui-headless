@@ -181,6 +181,23 @@ fn an_idle_app_uses_almost_no_cpu() {
 }
 
 #[test]
+fn a_reply_does_not_wait_on_the_network() {
+    let app = App::start("probe");
+    let mut c = app.client();
+    c.table();
+    let mut times: Vec<Duration> = (0..40)
+        .map(|_| {
+            let begin = Instant::now();
+            c.ok(json!({ "op": "info" }));
+            begin.elapsed()
+        })
+        .collect();
+    times.sort();
+    // Half of the calls are over this only when each one waits, as a slow machine slows a few.
+    assert!(times[20] < Duration::from_millis(30), "{times:?}");
+}
+
+#[test]
 fn a_repaint_request_from_another_thread_wakes_the_loop() {
     let app = App::start("probe");
     let mut c = app.client();
