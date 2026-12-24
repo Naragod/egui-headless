@@ -383,13 +383,16 @@ impl App {
         }
     }
 
-    /// The app's own log records, read over the wire.
-    async fn records(&self, since: u64) -> String {
+    /// The app's own log records from `since` on, or its last ones, read over the wire.
+    async fn records(&self, since: Option<u64>) -> String {
         if !matches!(self.state(), State::Ready | State::Blocked) {
             return "app records: (app not ready)".into();
         }
-        match self.call(&Request::Log { since }).await {
-            Ok(reply) if reply.ok => format!("app records:\n{}", reply.text),
+        let request = Request::Log {
+            since: since.unwrap_or(0),
+        };
+        match self.call(&request).await {
+            Ok(reply) if reply.ok => logs::section("app records", &records_chunk(reply), since),
             Ok(reply) => format!(
                 "app records: {}: {}",
                 reply.error.as_ref().map(kind_name).unwrap_or_default(),
@@ -409,6 +412,16 @@ impl App {
     /// A start with this spec while the app builds keeps waiting rather than restarting.
     fn is_building_from(&self, spec: &Spec) -> bool {
         self.launch.as_ref().is_some_and(|l| l.spec == *spec) && self.state() == State::Building
+    }
+}
+
+/// A log reply's records, with the number the next read starts from.
+fn records_chunk(reply: Reply) -> logs::Chunk {
+    let next = reply.data.as_ref().and_then(|data| data["next"].as_u64());
+    logs::Chunk {
+        text: reply.text,
+        end: next.unwrap_or(0),
+        skipped: 0,
     }
 }
 
@@ -751,7 +764,7 @@ impl Apps {
             .map(|file| app.output_section(file, since))
             .collect();
         if stream.has_records() {
-            sections.push(app.records(since.unwrap_or(0)).await);
+            sections.push(app.records(since).await);
         }
         Ok(sections.join("\n"))
     }
