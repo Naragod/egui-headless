@@ -330,8 +330,9 @@ pub enum Request {
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },
-    /// Click the target to focus it, or tap it where a finger points, move the caret to the end of what it holds, then type.
-    /// The text always lands after the field's existing text, however soon it follows a click.
+    /// Click the target to focus it, or tap it where a finger points, move the caret to the
+    /// end of what it holds, then type. The text always lands after the field's existing
+    /// text, however soon it follows a click.
     TypeText {
         target: Target,
         text: String,
