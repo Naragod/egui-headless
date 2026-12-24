@@ -116,24 +116,49 @@ fn pictures_come_from_a_named_renderer() {
 }
 
 /// CPU seconds the process has used so far; a reading that fails, fails the test.
+#[cfg(target_os = "linux")]
 fn cpu_seconds(pid: u32) -> f64 {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "time=", "-p", &pid.to_string()])
-        .output()
-        .expect("ps");
-    assert!(out.status.success(), "ps: {out:?}");
-    let text = String::from_utf8_lossy(&out.stdout);
-    // `[[dd-]hh:]mm:ss[.cc]`
-    let (days, clock) = text
-        .trim()
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
+    // The name in brackets may hold spaces. After it, user and system time are the 12th and
+    // 13th fields, in ticks of 10 ms.
+    let (_, fields) = stat.rsplit_once(')').expect("a name in brackets");
+    let ticks = fields.split_whitespace().skip(11).take(2);
+    ticks.map(|t| t.parse::<f64>().expect("ticks")).sum::<f64>() / 100.0
+}
+
+/// CPU seconds the process has used so far; a reading that fails, fails the test.
+#[cfg(windows)]
+fn cpu_seconds(pid: u32) -> f64 {
+    // The cast to a string writes a point in every locale.
+    let ask = format!("[string](Get-Process -Id {pid}).CPU");
+    said_by("powershell", &["-NoProfile", "-Command", &ask])
+        .parse()
+        .expect("seconds")
+}
+
+/// CPU seconds the process has used so far; a reading that fails, fails the test.
+#[cfg(target_os = "macos")]
+fn cpu_seconds(pid: u32) -> f64 {
+    let time = said_by("ps", &["-o", "time=", "-p", &pid.to_string()]);
+    // `[[dd-]hh:]mm:ss.cc`
+    let (days, clock) = time
         .split_once('-')
-        .map_or((0.0, text.trim()), |(d, rest)| {
-            (d.parse().expect("days"), rest)
-        });
+        .map_or((0.0, &*time), |(d, rest)| (d.parse().expect("days"), rest));
     let secs = clock.split(':').fold(0.0, |acc, part| {
         acc * 60.0 + part.parse::<f64>().expect("a clock")
     });
     days * 86_400.0 + secs
+}
+
+/// What a command printed, trimmed; a command that fails, fails the test.
+#[cfg(not(target_os = "linux"))]
+fn said_by(command: &str, args: &[&str]) -> String {
+    let out = std::process::Command::new(command)
+        .args(args)
+        .output()
+        .expect(command);
+    assert!(out.status.success(), "{command}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 #[test]
@@ -145,11 +170,14 @@ fn an_idle_app_uses_almost_no_cpu() {
     let before = cpu_seconds(app.pid());
     std::thread::sleep(Duration::from_secs(2));
     let used = cpu_seconds(app.pid()) - before;
-    // `ps` on Linux counts whole seconds, so this bound holds on both systems.
-    assert!(
-        used < 0.02 || (cfg!(target_os = "linux") && used < 1.0),
-        "{used} s of CPU in 2 s idle"
-    );
+    // Linux counts in steps of 10 ms and Windows of 16 ms, for user and system time apart, so
+    // one short wake there can read as two steps.
+    let most = if cfg!(target_os = "macos") {
+        0.02
+    } else {
+        0.05
+    };
+    assert!(used < most, "{used} s of CPU in 2 s idle");
 }
 
 #[test]
