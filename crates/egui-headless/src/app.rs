@@ -83,7 +83,8 @@ impl<A: eframe::App + 'static> HeadlessApp<A> {
         self
     }
 
-    /// Size, scale, address, and token. Each `EGUI_HEADLESS_*` variable still wins over these.
+    /// Size, scale, address, and token. They replace every option set so far, so call this
+    /// before [`Self::viewport`]. Each `EGUI_HEADLESS_*` variable still wins over these.
     pub fn options(mut self, options: Options) -> Self {
         self.options = options;
         self
