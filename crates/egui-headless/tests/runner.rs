@@ -252,6 +252,18 @@ fn the_app_exits_when_stdin_closes() {
 }
 
 #[test]
+fn bytes_on_stdin_neither_end_the_app_nor_keep_it_up() {
+    let mut app = App::start("probe");
+    app.write_stdin(b"a line no one reads\n");
+    std::thread::sleep(Duration::from_millis(500));
+    app.client().table();
+    app.write_stdin(b"one more");
+    app.close_stdin();
+    let status = app.wait_exit(Duration::from_secs(10));
+    assert!(status.is_some_and(|s| s.success()), "{status:?}");
+}
+
+#[test]
 fn an_app_with_no_stdin_stays_up() {
     let app = App::start_from("probe", |c| c.stdin(Stdio::null()));
     let mut c = app.client();
