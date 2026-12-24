@@ -74,7 +74,7 @@ pub fn find(s: &Scene, text: &str) -> String {
     find_with(s, text, false)
 }
 
-/// [`find`]; with `full`, long words print whole rather than cut at [`MAX_WORDS`].
+/// [`find`]; with `full`, long words print whole rather than cut short.
 pub fn find_with(s: &Scene, text: &str, full: bool) -> String {
     let hit =
         |w: &Widget| w.r#ref == text || [&w.name, &w.value].iter().any(|v| holds_words(v, text));
