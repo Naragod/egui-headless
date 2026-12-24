@@ -554,3 +554,78 @@ fn text_sent_to_a_point_with_no_field_says_so() {
         "no changes: the text was sent at 600,470, and no field has focus; it changed no row or state"
     );
 }
+
+/// The ref of the `nth` control that reads `words`, from a run that is over.
+fn ref_of_a_past_run(app: &str, words: &str, nth: usize) -> String {
+    let app = App::start(app);
+    let rows = app.client().table();
+    let mut same = rows
+        .iter()
+        .filter(|r| r.role != "label" && r.words == words);
+    same.nth(nth).expect("a control").r#ref.clone()
+}
+
+#[test]
+fn a_ref_from_the_last_run_acts_and_is_named() {
+    let old = ref_of_a_past_run("demo", "New task", 0);
+    let app = App::start("demo");
+    let mut c = app.client();
+    let first = c.click(&old).text;
+    let note =
+        format!("note: this run had not shown {old} yet; here it is textinput \"New task\" y");
+    assert!(first.starts_with(&note), "{first}");
+    let second = c.click(&old).text;
+    assert!(!second.contains("note:"), "{second}");
+}
+
+#[test]
+fn a_silent_step_does_not_count_as_showing_a_ref() {
+    let old = ref_of_a_past_run("demo", "New task", 0);
+    let app = App::start("demo");
+    let mut c = app.client();
+    c.ok(json!({ "op": "press_key", "key": "F5", "observe": "none" }));
+    c.ok(json!({ "op": "find", "text": "zebra" }));
+    let first = c.click(&old).text;
+    assert!(first.starts_with("note: this run had not shown"), "{first}");
+}
+
+#[test]
+fn a_twins_ref_from_the_last_run_is_refused_and_clicks_nothing() {
+    let old = ref_of_a_past_run("edge", "Twin", 1);
+    let app = App::start("edge");
+    let mut c = app.client();
+    let click = json!({ "op": "click", "target": by_ref(&old) });
+    for _ in 0..2 {
+        let refused = c.refused(click.clone(), ErrorKind::BadRequest).text;
+        let why = format!(
+            "{old} is button \"Twin\" here, one of several alike that only their order tells apart, and this run had not shown it"
+        );
+        assert!(refused.contains(&why), "{refused}");
+    }
+    assert!(has(&c.table(), "twins clicked: 0"));
+    c.ok(click);
+    assert!(has(&c.table(), "twins clicked: 1"));
+}
+
+#[test]
+fn a_ref_of_no_run_is_refused_as_before() {
+    let app = App::start("demo");
+    let mut c = app.client();
+    let click = json!({ "op": "click", "target": by_ref("wzzzzzz") });
+    let refused = c.refused(click, ErrorKind::BadRequest).text;
+    assert!(
+        refused.contains("no scene so far has shown ref wzzzzzz"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_old_ref_to_a_disabled_button_gets_the_disabled_refusal() {
+    let old = ref_of_a_past_run("demo", "Add", 0);
+    let app = App::start("demo");
+    let mut c = app.client();
+    let click = json!({ "op": "click", "target": by_ref(&old) });
+    let refused = c.refused(click, ErrorKind::BadRequest).text;
+    let why = format!("{old} button \"Add\" is disabled");
+    assert!(refused.contains(&why), "{refused}");
+}
