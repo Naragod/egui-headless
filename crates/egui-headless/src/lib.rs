@@ -9,6 +9,8 @@ pub mod protocol;
 #[cfg(feature = "runner")]
 mod app;
 #[cfg(feature = "runner")]
+mod bars;
+#[cfg(feature = "runner")]
 mod check;
 #[cfg(feature = "runner")]
 mod finger;

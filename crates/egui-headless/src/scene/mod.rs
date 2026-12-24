@@ -3,6 +3,7 @@
 
 mod align;
 mod capture;
+mod cover;
 mod diff;
 mod edges;
 mod flags;
@@ -22,6 +23,8 @@ mod write;
 pub use capture::{
     FrameCapture, GlyphCheck, paint_layers, scroll_areas, track_layers, widget_rects,
 };
+pub(crate) use cover::over;
+pub use cover::{Cover, CoverKind};
 pub use diff::{diff, hover_card, key_diff, reads_differ, rows_differ};
 pub use edges::edges;
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
