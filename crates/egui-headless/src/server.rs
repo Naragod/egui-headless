@@ -346,7 +346,13 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::DropFiles { max_ms, .. }
         | Request::WaitFor { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
-        _ => 0,
+        Request::Info
+        | Request::Edges { .. }
+        | Request::Find { .. }
+        | Request::SetClipboard { .. }
+        | Request::Resize { .. }
+        | Request::Screenshot { .. }
+        | Request::Log { .. } => 0,
     };
     if max_ms > MAX_WAIT_MS {
         return Err(format!(
