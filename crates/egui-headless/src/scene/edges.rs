@@ -27,6 +27,13 @@ impl Side {
             Self::Right => "right",
         }
     }
+
+    fn of(self, r: Rect) -> f32 {
+        match self {
+            Self::Left => r.min.x,
+            Self::Right => r.max.x,
+        }
+    }
 }
 
 /// A box whose edges count: where it lies, what it is, and the layer it sits on, by its
@@ -168,15 +175,6 @@ fn named(w: &Widget) -> String {
         words(shown_words(w)),
         w.rect.min.y
     )
-}
-
-impl Side {
-    fn of(self, r: Rect) -> f32 {
-        match self {
-            Self::Left => r.min.x,
-            Self::Right => r.max.x,
-        }
-    }
 }
 
 /// One side's edges of one layer's boxes, as lines: an edge within [`SAME_LINE`] of a

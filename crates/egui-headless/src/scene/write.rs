@@ -1,6 +1,6 @@
 //! The scene as text: `rows` (default), `table`, `find`, and `diff`.
 
-use super::refs::ROW_BAND;
+use super::refs::{ROW_BAND, TALL};
 use super::words::{holds_words, words, words_in};
 use super::{Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::Format;
@@ -169,9 +169,7 @@ pub(super) fn header(s: &Scene, seen: bool) -> String {
 
 /// The widget that holds keyboard focus, wherever it is.
 fn focused(s: &Scene) -> Option<&Widget> {
-    s.widgets
-        .iter()
-        .find(|w| w.state.split(',').any(|p| p == "focused"))
+    s.widgets.iter().find(|w| w.has_state("focused"))
 }
 
 /// The widget that holds keyboard focus and where it is, or `none`: a focused row scrolled
@@ -386,7 +384,7 @@ fn row_key(w: &Widget) -> (bool, Option<usize>, Option<egui::LayerId>) {
 }
 
 fn is_tall(w: &Widget) -> bool {
-    w.rect.height() > 3.0 * ROW_BAND * 2.0
+    w.rect.height() > TALL
 }
 
 fn top_of(g: &[&Widget]) -> f32 {
@@ -567,10 +565,14 @@ pub(super) fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
     }
     let mut out = String::from("flags:\n");
     for f in flags {
-        let severity = format!("{:?}", f.severity).to_lowercase();
-        let _ = writeln!(out, "! {prefix}{severity} {} {}", f.kind, f.detail);
+        let _ = writeln!(out, "{}", flag_line(f, prefix));
     }
     out
+}
+
+pub(super) fn flag_line(f: &Flag, prefix: &str) -> String {
+    let severity = format!("{:?}", f.severity).to_lowercase();
+    format!("! {prefix}{severity} {} {}", f.kind, f.detail)
 }
 
 /// Where a box sits, as a scene row names it: its top, then its left and right edges.

@@ -309,7 +309,6 @@ pub(super) fn marks(shapes: &[ClippedShape]) -> Vec<Rect> {
 /// The shape puts some colour on screen: a fill, a stroke, words, or a vertex that is not
 /// wholly transparent. Paint the scene cannot read, like a callback, counts as ink.
 fn has_ink(shape: &Shape) -> bool {
-    let line = |s: &egui::Stroke| s.width > 0.0 && s.color.a() > 0;
     let path = |s: &egui::epaint::PathStroke| {
         s.width > 0.0
             && match s.color {
@@ -320,11 +319,11 @@ fn has_ink(shape: &Shape) -> bool {
     match shape {
         Shape::Noop | Shape::Vec(_) => false,
         Shape::Text(t) => text_has_ink(t),
-        Shape::Rect(r) => r.fill.a() > 0 || line(&r.stroke),
-        Shape::Circle(c) => c.fill.a() > 0 || line(&c.stroke),
-        Shape::Ellipse(e) => e.fill.a() > 0 || line(&e.stroke),
-        Shape::Band(b) => b.fill.a() > 0 || line(&b.stroke),
-        Shape::LineSegment { stroke, .. } => line(stroke),
+        Shape::Rect(r) => r.fill.a() > 0 || stroke_has_ink(&r.stroke),
+        Shape::Circle(c) => c.fill.a() > 0 || stroke_has_ink(&c.stroke),
+        Shape::Ellipse(e) => e.fill.a() > 0 || stroke_has_ink(&e.stroke),
+        Shape::Band(b) => b.fill.a() > 0 || stroke_has_ink(&b.stroke),
+        Shape::LineSegment { stroke, .. } => stroke_has_ink(stroke),
         Shape::Path(p) => p.fill.a() > 0 || path(&p.stroke),
         Shape::QuadraticBezier(b) => b.fill.a() > 0 || path(&b.stroke),
         Shape::CubicBezier(b) => b.fill.a() > 0 || path(&b.stroke),
@@ -335,10 +334,15 @@ fn has_ink(shape: &Shape) -> bool {
 
 /// Words with ink of their own, a background, or a line under or through them.
 fn text_has_ink(t: &TextShape) -> bool {
-    let line = |s: &egui::Stroke| s.width > 0.0 && s.color.a() > 0;
     let words = !t.galley.text().trim().is_empty() && sections(t).iter().any(|c| c.color.a() > 0);
     let marks = t.galley.job.sections.iter().any(|s| {
-        s.format.background.a() > 0 || line(&s.format.underline) || line(&s.format.strikethrough)
+        s.format.background.a() > 0
+            || stroke_has_ink(&s.format.underline)
+            || stroke_has_ink(&s.format.strikethrough)
     });
-    words || marks || line(&t.underline)
+    words || marks || stroke_has_ink(&t.underline)
+}
+
+fn stroke_has_ink(s: &egui::Stroke) -> bool {
+    s.width > 0.0 && s.color.a() > 0
 }

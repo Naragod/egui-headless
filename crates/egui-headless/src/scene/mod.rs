@@ -314,6 +314,36 @@ impl Fill {
 }
 
 impl Widget {
+    /// A shown widget with a role and a place, and nothing more.
+    fn bare(role: &str, rect: Rect, shown: Rect) -> Self {
+        Self {
+            r#ref: String::new(),
+            id: 0,
+            role: role.into(),
+            name: String::new(),
+            value: String::new(),
+            elided: None,
+            rect,
+            shown,
+            hidden: false,
+            clickable: false,
+            state: String::new(),
+            container: String::new(),
+            viewport: None,
+            pane: None,
+            layer: None,
+            covered: false,
+            unpainted: false,
+            hit_order: None,
+            named_id: false,
+            by_order: false,
+            row_box: None,
+            takes_click: false,
+            faded: false,
+            parts: Vec::new(),
+        }
+    }
+
     fn is_window(&self) -> bool {
         matches!(self.role.as_str(), "window" | "dialog")
     }
@@ -327,8 +357,18 @@ impl Widget {
         self.role == "shape"
     }
 
+    fn has_state(&self, state: &str) -> bool {
+        self.state.split(',').any(|s| s == state)
+    }
+
     pub fn is_disabled(&self) -> bool {
-        self.state.split(',').any(|s| s == "disabled")
+        self.has_state("disabled")
+    }
+
+    /// Both sit on one layer, when egui reported each one's: a floating window or popup sits
+    /// on a layer of its own, named or not.
+    fn same_layer(&self, other: &Self) -> bool {
+        self.layer.is_none() || other.layer.is_none() || self.layer == other.layer
     }
 
     /// A text box of any kind: AccessKit names them all `...input`.

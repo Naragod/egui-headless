@@ -218,14 +218,6 @@ fn base_key(ws: &[Widget], texts: &[(f32, usize)], w: &Widget, named: bool) -> (
     (start.field("id").bytes(&w.id.to_le_bytes()).0, false)
 }
 
-/// A floating window or popup sits on a layer of its own, named or not.
-fn same_layer(a: &Widget, b: &Widget) -> bool {
-    match (a.layer, b.layer) {
-        (Some(x), Some(y)) => x == y,
-        _ => true,
-    }
-}
-
 /// The first plain text on a control's row in the same container, panel, layer, and scroll
 /// area: the row's name. Later text, like a count or a status, changes on its own and must
 /// not move the ref. The name lies in the control's own row box, else before the control;
@@ -242,7 +234,7 @@ fn anchor<'a>(ws: &'a [Widget], texts: &[(f32, usize)], w: &Widget) -> Option<&'
             o.container == w.container
                 && o.viewport == w.viewport
                 && o.pane == w.pane
-                && same_layer(o, w)
+                && o.same_layer(w)
         })
         .collect();
     let first = |keep: &dyn Fn(&Widget) -> bool| {

@@ -3,7 +3,7 @@
 
 use super::refs::TALL;
 use super::words::words;
-use super::write::{place, shown_words};
+use super::write::{at_a_glance, place, shown_words};
 use super::{Scene, TextRun, Widget};
 use egui::{LayerId, Order, Pos2, Rect};
 
@@ -243,9 +243,7 @@ pub(super) fn what(w: &Widget) -> String {
             w.rect.height(),
             place(w.rect)
         ),
-        (false, "label" | "text") => {
-            format!("{} \"{}\" {}", w.role, words(shown_words(w)), place(w.rect))
-        }
+        (false, "label" | "text") => at_a_glance(w),
         _ => named(w),
     }
 }
