@@ -71,6 +71,7 @@ impl<A: eframe::App> Runner<A> {
         observe: Observe,
         max_ms: u64,
     ) -> Result<Reply, Reply> {
+        self.uncover(id, target, max_ms)?;
         let at = self.locate(id, target)?;
         let field = self.field_named(target);
         let (press, slow) = match self.pointing() {
@@ -89,6 +90,24 @@ impl<A: eframe::App> Runner<A> {
             return Err(with_notes(refused, &slow));
         }
         Ok(with_notes(reply, &slow))
+    }
+
+    /// Closes the keyboard when it lies over the widget `target` names, as a person would to
+    /// reach the field.
+    fn uncover(&mut self, id: u64, target: &Target, max_ms: u64) -> Result<(), Reply> {
+        let Target::Ref(r) = target else {
+            return Ok(());
+        };
+        let w = self.resolve(id, r)?;
+        if !scene::waits_on_keyboard(&self.latest, &w) {
+            return Ok(());
+        }
+        self.keyboard = self.keyboard.closed();
+        self.step();
+        self.settle(max_ms);
+        let note = "closed the keyboard, which lay over the field";
+        self.turn.notes.push(note.to_owned());
+        Ok(())
     }
 
     /// Two fingers around the target's middle, as far apart as the box under them allows.

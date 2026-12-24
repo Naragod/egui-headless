@@ -117,6 +117,13 @@ pub(super) fn under(covers: &[Cover], w: &Widget) -> Option<CoverKind> {
     blocker(covers, &aim_points(w.shown)).map(|c| c.kind)
 }
 
+/// Whether closing the keyboard is what a touch on `w` waits for: it lies under it, or its page
+/// made room and cut it out of view there.
+pub(crate) fn waits_on_keyboard(s: &Scene, w: &Widget) -> bool {
+    let cut = |c: &Cover| w.hidden && c.rect.contains_rect(w.rect);
+    !w.covered && (w.under == Some(CoverKind::Keyboard) || keyboard(s).is_some_and(cut))
+}
+
 fn keyboard(s: &Scene) -> Option<&Cover> {
     s.covers.iter().find(|c| c.kind == CoverKind::Keyboard)
 }
