@@ -217,3 +217,89 @@ fn a_misspelt_bars_setting_stops_the_start() {
         "{words}"
     );
 }
+
+fn scene(c: &mut Client) -> String {
+    c.ok(json!({ "op": "scene" })).text
+}
+
+#[test]
+fn the_text_names_what_the_bars_and_the_keyboard_cover() {
+    let (_app, mut c) = phone(false);
+    let first = scene(&mut c);
+    let head = " · phone · 360x780 pt (1080x2340 px) @3x · bars 27/48, app not told · settled";
+    assert!(first.contains(head), "{first}");
+    assert!(first.contains("\"Save\"(under button bar)"), "{first}");
+    assert!(
+        first.contains("! note UNDER_BARS button bar covers 1 control: "),
+        "{first}"
+    );
+
+    let reply = tap_field(&mut c, "Name");
+    assert!(reply.contains("\nkeyboard up from y438, over "), "{reply}");
+    assert!(!reply.contains("\"Save\""), "{reply}");
+    let up = scene(&mut c);
+    assert!(up.contains(" · keyboard from y438 · "), "{up}");
+    assert!(
+        up.contains("UNDER_BARS keyboard covers 3 controls: "),
+        "{up}"
+    );
+
+    let reply = tap_away(&mut c);
+    assert!(reply.contains("\nkeyboard down\n"), "{reply}");
+}
+
+#[test]
+fn a_told_app_gets_no_flag() {
+    let (_app, mut c) = phone(true);
+    let first = scene(&mut c);
+    assert!(first.contains(" · bars 27/48, app told · "), "{first}");
+    tap_field(&mut c, "Name");
+    let up = scene(&mut c);
+    assert!(up.contains(" · keyboard from y438 · "), "{up}");
+    assert!(!format!("{first}{up}").contains("UNDER_BARS"), "{up}");
+}
+
+#[test]
+fn a_field_its_page_pushed_out_of_view_is_named() {
+    let (_app, mut c) = phone(true);
+    tap_field(&mut c, "Low");
+    let up = scene(&mut c);
+    assert!(
+        up.contains("UNDER_BARS keyboard covers 1 control: "),
+        "{up}"
+    );
+    assert!(up.contains("\"Low\". Press BrowserBack"), "{up}");
+}
+
+#[test]
+fn an_act_that_moves_the_keyboard_alone_is_not_called_dead() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    let reply = back(&mut c);
+    assert!(reply.contains("\nkeyboard down\n"), "{reply}");
+    assert!(!reply.contains("it changed no row"), "{reply}");
+
+    let field = c.ref_of("textinput", "Name");
+    let quiet = json!({ "op": "tap", "target": by_ref(&field), "observe": "none" });
+    let status = c.ok(quiet).text;
+    assert!(
+        status.contains(" · settled · keyboard up from y438"),
+        "{status}"
+    );
+}
+
+#[test]
+fn guessed_and_missing_bars_say_so() {
+    let (_app, mut c) = start("tablet", &[]);
+    let head = scene(&mut c);
+    assert!(
+        head.contains(" · bars guessed 24/48, app not told · "),
+        "{head}"
+    );
+    let (_app, mut c) = start("phone", &[(BARS_ENV, "none")]);
+    let head = scene(&mut c);
+    assert!(head.contains(" · bars none · settled"), "{head}");
+    assert!(!head.contains("under "), "{head}");
+    let (_app, mut c) = start("windows", &[]);
+    assert!(!scene(&mut c).contains("bars"));
+}
