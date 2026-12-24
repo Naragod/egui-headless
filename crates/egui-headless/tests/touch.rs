@@ -525,3 +525,36 @@ fn a_pinch_with_no_room_is_refused_before_a_finger_lands() {
     let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
     assert!(reply.contains("the run's first touch"), "{reply}");
 }
+
+#[test]
+fn acts_that_change_nothing_say_so_on_a_phone() {
+    let (_app, mut c) = page("phone");
+    let key = json!({ "op": "press_key", "key": "F5" });
+    let reply = c.ok(key).text;
+    assert!(
+        reply.contains("no changes: the key was sent; it changed no row or state\nfocus none\n"),
+        "{reply}"
+    );
+    let press = c.ref_of("button", "Press");
+    let sent = format!("sent to {press} button \"Press\"; it changed no row or state");
+    let reply = tap(&mut c, "Press");
+    assert!(
+        reply.contains(&format!("no changes: the tap was {sent}")),
+        "{reply}"
+    );
+    let reply = hold(&mut c, "Press", json!({ "ms": 200 }));
+    assert_eq!(reply.matches(&sent).count(), 1, "{reply}");
+    // A hold that opens a menu, or one whose menu stays, is not dead.
+    let reply = hold(&mut c, "Menu", json!({}));
+    assert!(!reply.contains("was sent"), "{reply}");
+}
+
+#[test]
+fn a_drag_that_moves_a_slider_is_not_called_dead() {
+    let (_app, mut c) = page("phone");
+    let level = c.ref_of("slider", "Level");
+    let dragged =
+        json!({ "op": "swipe", "from": by_ref(&level), "delta": [30.0, 0.0], "rest": true });
+    let reply = c.ok(dragged).text;
+    assert!(!reply.contains("was sent"), "{reply}");
+}
