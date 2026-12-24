@@ -43,16 +43,16 @@ fn ticking(envs: &[(&str, &str)], tasks: usize, op: &str) -> (Duration, Duration
     (percentile(samples.clone(), 0.5), percentile(samples, 0.95))
 }
 
-/// The p50 of 50 clicks on one button, to a target its ref or its name gives.
+/// The p50 of 50 clicks on one box, to a target its ref or its name gives.
 fn clicking(target: impl Fn(&str) -> Value) -> Duration {
     let app = App::start("demo");
     let mut c = app.client();
     c.command("seed", json!({ "n": 200 }));
-    let help = c.ref_of("button", "Help");
+    let urgent = c.ref_of("checkbox", "Urgent");
     let samples = (0..50)
         .map(|_| {
             let began = Instant::now();
-            c.ok(json!({ "op": "click", "target": target(&help) }));
+            c.ok(json!({ "op": "click", "target": target(&urgent) }));
             began.elapsed()
         })
         .collect();
@@ -63,7 +63,7 @@ fn clicking(target: impl Fn(&str) -> Value) -> Duration {
 #[ignore = "a measurement; run it alone in release"]
 fn a_click_by_name_costs_what_one_by_ref_does() {
     let by_ref = clicking(by_ref);
-    let by_name = clicking(|_| json!({ "named": { "name": "Help" } }));
+    let by_name = clicking(|_| json!({ "named": { "name": "Urgent" } }));
     eprintln!("click plus diff over 50 calls: p50 {by_name:?} by name, {by_ref:?} by ref");
     assert!(
         by_name < by_ref.mul_f32(1.2),
