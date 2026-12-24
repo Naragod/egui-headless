@@ -615,7 +615,7 @@ impl<A: eframe::App> Runner<A> {
         self.note_pointer(&input.events);
         let raw = self.raw_input(input);
         let mut out = self.run_app(raw);
-        self.renderer.handle_delta(&mut out.textures_delta);
+        self.take_textures(&mut out.textures_delta);
         self.keep_platform_output(&mut out);
         let scene = self.capture(&mut out);
         self.turn.changed = self.turn.changed || scene::rows_differ(&self.latest, &scene);
@@ -624,6 +624,16 @@ impl<A: eframe::App> Runner<A> {
         self.latest = scene;
         self.note_seen();
         self.last_output = out;
+    }
+
+    /// Hands the frame's textures to the renderer. The ones it frees stay until the next frame,
+    /// as egui frees them after painting and a picture paints this frame later.
+    fn take_textures(&mut self, delta: &mut egui::TexturesDelta) {
+        self.renderer
+            .handle_delta(&mut self.last_output.textures_delta);
+        let freed = std::mem::take(&mut delta.free);
+        self.renderer.handle_delta(delta);
+        delta.free = freed;
     }
 
     /// Notes when the pointer last moved and what moved it, for tooltips and for typing.
