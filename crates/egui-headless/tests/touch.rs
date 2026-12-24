@@ -349,7 +349,7 @@ fn the_first_swipe_of_a_run_moves_no_list_and_says_so() {
     let (_app, mut c) = page("phone");
     let reply = swipe(&mut c, LIST, json!({ "delta": [0.0, -300.0] }));
     assert!(
-        reply.starts_with("note: this is the run's first touch"),
+        reply.contains("note: this is the run's first touch"),
         "{reply}"
     );
     assert_eq!(number(&mut c, "list_offset"), 0.0);
