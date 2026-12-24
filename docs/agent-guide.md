@@ -221,6 +221,7 @@ no changes: the click was sent at 600,470, and no control took it; it changed no
 - When earlier steps changed something and this one did not, their rows come first, then `the click was sent to ...; it changed no row or state`.
 - `no changes since your last read, though the screen changed in between` means the act did something and it went back, like a toggle pressed twice.
 - `no changes on screen, but the app sent a window or clipboard command` means the work left the window. Read `app_log`.
+- The reply covers what the screen did until it settled. Work that lands later, like a slow load, is not in it: use `ui_wait_for`.
 - Rows hold words, states, and places. A new color or a moved chart line changes no row. Take a `ui_screenshot` of the region to see those.
 
 ### When most of the page changed
@@ -473,7 +474,7 @@ The demo numbers are characters over 4, an estimate.
 
 Tips:
 
-- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply still shows what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
+- Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply says `step 3 found "Saved"`, then what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
 - Grade many hovers with one `ui_hover_many`, not a `ui_hover` each.
 - Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
