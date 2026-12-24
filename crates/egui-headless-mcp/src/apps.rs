@@ -73,6 +73,8 @@ pub struct App {
     conn: tokio::sync::Mutex<Option<Conn>>,
     blocked: AtomicBool,
     stopped: AtomicBool,
+    /// Set once the app is known to run as the surface its start named.
+    on_surface: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -181,6 +183,7 @@ impl App {
             conn: Default::default(),
             blocked: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            on_surface: AtomicBool::new(false),
         }
     }
 
@@ -691,7 +694,13 @@ impl Apps {
     pub async fn call(&self, name: Option<&str>, request: &Request) -> Result<Reply, Fail> {
         let app = self.pick(name)?;
         match app.state() {
-            State::Ready | State::Blocked => app.call(request).await,
+            State::Ready | State::Blocked => {
+                // A start that said "building" never read the surface.
+                if !app.on_surface.load(Ordering::Relaxed) {
+                    read_info(&app).await?;
+                }
+                app.call(request).await
+            }
             State::Building => Err(Fail::new(
                 "building",
                 format!(
@@ -755,20 +764,15 @@ fn surface_words(surface: Surface) -> String {
     format!(" · {}{act}", surface.name())
 }
 
-/// "ready" with what the app says about itself, once its first request succeeds.
-async fn ready_text(app: &App) -> Result<String, Fail> {
-    let head = match app.ready() {
-        Some(r) => format!("ready: {} (pid {}) at {}", app.name, r.pid, r.addr),
-        None => format!("ready: {}", app.name),
-    };
-    let reply = app.call(&Request::Info).await?;
-    if !reply.ok {
-        return Err(reply_fail(&reply));
+/// What the app says about itself, once it runs as the surface its start named. One that
+/// does not is stopped: left running, it would take a phone's test for this machine's.
+async fn read_info(app: &App) -> Result<Reply, Fail> {
+    let info = app.call(&Request::Info).await?;
+    if !info.ok {
+        return Err(reply_fail(&info));
     }
-    let surface = surface_of(&reply);
     let asked = app.launch.as_ref().and_then(|l| l.spec.surface);
-    if let Some(asked) = asked.filter(|asked| surface != Some(*asked)) {
-        // Left running, it would take a phone's test for this machine's.
+    if let Some(asked) = asked.filter(|asked| surface_of(&info) != Some(*asked)) {
         terminate(&[app]).await;
         return Err(Fail::new(
             "refused",
@@ -779,7 +783,19 @@ async fn ready_text(app: &App) -> Result<String, Fail> {
             ),
         ));
     }
-    let head = format!("{head}{}", surface.map(surface_words).unwrap_or_default());
+    app.on_surface.store(true, Ordering::Relaxed);
+    Ok(info)
+}
+
+/// "ready" with what the app says about itself, once its first request succeeds.
+async fn ready_text(app: &App) -> Result<String, Fail> {
+    let head = match app.ready() {
+        Some(r) => format!("ready: {} (pid {}) at {}", app.name, r.pid, r.addr),
+        None => format!("ready: {}", app.name),
+    };
+    let reply = read_info(app).await?;
+    let surface = surface_of(&reply).map(surface_words);
+    let head = format!("{head}{}", surface.unwrap_or_default());
     Ok(match reply.text.is_empty() {
         true => format!("{head}\nNext: ui_scene to read the screen."),
         false => format!("{head}\n{}\nNext: ui_scene to read the screen.", reply.text),
