@@ -56,6 +56,8 @@ pub struct Probe {
     titled: bool,
     /// The touch page, once the app shows it in place of the first.
     touch: Option<TouchPage>,
+    /// The name, type, and backend of what draws the app, once a frame has run.
+    renderer: serde_json::Value,
 }
 
 impl Probe {
@@ -81,6 +83,7 @@ impl Probe {
             woke: Arc::default(),
             seen: None,
             touch: None,
+            renderer: json!(null),
         }
     }
 
@@ -249,7 +252,10 @@ impl eframe::App for Probe {
         self.outputs += 1;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.renderer.is_null() {
+            self.renderer = renderer(frame);
+        }
         if self.seen.is_none() && self.woke.lock().expect("woke").is_some() {
             self.seen = Some(Instant::now());
         }
@@ -345,6 +351,17 @@ fn size_in(args: &serde_json::Value) -> egui::Vec2 {
     egui::vec2(side("width"), side("height"))
 }
 
+fn renderer(frame: &eframe::Frame) -> serde_json::Value {
+    frame.wgpu_render_state().map_or(json!(null), |state| {
+        let info = state.adapter.get_info();
+        json!({
+            "name": info.name,
+            "type": format!("{:?}", info.device_type),
+            "backend": info.backend.to_string(),
+        })
+    })
+}
+
 pub fn main() -> eframe::Result {
     egui_headless::app("probe", Probe::new)
         .viewport(viewport())
@@ -352,6 +369,11 @@ pub fn main() -> eframe::Result {
             "style",
             "The app's theme, style, and OS as egui sees them",
             |p: &mut Probe, _| Ok(p.style()),
+        )
+        .command(
+            "renderer",
+            "The name, type, and backend of what draws the app",
+            |p: &mut Probe, _| Ok(p.renderer.clone()),
         )
         .command(
             "shortcut",
