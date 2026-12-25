@@ -46,7 +46,7 @@ cargo install egui-headless-mcp --locked
 claude mcp add egui-headless -- egui-headless-mcp
 ```
 
-The first line adds the crate to your app. The second installs the MCP server. MCP is the way agents call tools. The third adds the server to Claude Code. Your app must use egui and `eframe` 0.38. We test the crate on Linux, macOS, and Windows. The MCP server runs on Linux and macOS.
+The first line adds the crate to your app. The second installs the MCP server. MCP is the way agents call tools. The third adds the server to Claude Code. Your app must use egui and `eframe` 0.38. We test the crate and the MCP server on Linux, macOS, and Windows.
 
 ## Wire up your app
 

@@ -735,6 +735,7 @@ Tips:
 - `ui_drop_files {"paths": ["/tmp/data.csv"]}` drops files on the window.
 - Two apps at once: give each `app_start` an `"app"` name, and pass `"app"` on each call.
 - `app_start` waits up to `wait_s` seconds (default 45, at most 600). A first `cargo run` can take longer; then it returns `building`.
+- `app_stop` ends the app and all it started. On Windows it closes the app's stdin and gives it 3 s to end by itself; one still building is ended at once.
 - `ui_find` ignores case, reads any run of spaces or line breaks as one space, and skips marks that draw nothing.
 - Links the app opens go to the log. Your browser stays shut.
 - When the app stops, its `main` returns as it would after a window closes. eframe's `save` and `on_exit` do not run.
