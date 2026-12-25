@@ -628,7 +628,8 @@ fn a_diff_that_swaps_the_page_comes_back_as_a_summary() {
     assert!(d.contains("first new or changed rows:\ny"), "{d}");
     assert!(d.contains(r#"label "Settings""#), "{d}");
     assert!(!d.contains("Settings row 3"), "{d}");
-    assert_eq!(d.matches("! new error UNLABELLED").count(), 12, "{d}");
+    assert_eq!(d.matches("! new error UNLABELLED").count(), 1, "{d}");
+    assert!(d.contains("with no name or words: 12 in all, w"), "{d}");
     assert!(d.ends_with("or use ui_find.\n"), "{d}");
 }
 
@@ -651,4 +652,30 @@ fn a_summary_row_is_cut_at_a_cell() {
     );
     let one = super::diff::cut_row(format!("y8 | label \"{}\"", "word ".repeat(60)));
     assert!(one.starts_with("y8 | label \"word word"), "{one}");
+}
+
+#[test]
+fn a_read_folds_flags_of_one_cause_and_a_full_read_lists_each() {
+    let s = page_of("Ledger", 5, false);
+    let flags = |full| {
+        let text = rows_in(
+            &s,
+            Filter {
+                full,
+                ..Filter::default()
+            },
+        );
+        let lines = text.lines().filter(|l| l.starts_with("! error UNLABELLED"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let folded = flags(false);
+    assert_eq!(folded.len(), 1, "{folded:?}");
+    assert!(
+        folded[0].contains("clickable checkbox with no name or words: 5 in all, w")
+            && folded[0].ends_with(", and 2 more"),
+        "{folded:?}"
+    );
+    let each = flags(true);
+    assert_eq!(each.len(), 5, "{each:?}");
+    assert!(each[0].ends_with("has no name or words"), "{each:?}");
 }
