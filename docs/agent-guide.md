@@ -168,7 +168,7 @@ y456 | wi24i4n:checkbox ""(on,hidden) @8-28 | label "Water plants 3"(hidden) @36
 
 A list that lays out only the rows in view, like one drawn with `ScrollArea::show_rows`, says so: `(the list at y19-119 runs on 21886 pt below with nothing laid out; rows there may show only once scrolled into view)`. `ui_find` cannot reach those rows; scroll, then find again.
 
-To read a long page in one go, make the window tall, read, and put it back: `ui_resize {"width": 640, "height": 3000}`, then `ui_scene`, then `ui_resize` to the old size. Lists that lay out only the rows in view fill the tall window too. It does not show how the page looks at its true size, whether a scroll reaches the end, or what a phone's bars cover. Check those at the true size.
+To read a long page in one go, make the window tall, read, and put it back: `ui_resize {"width": 640, "height": 3000}`, then `ui_scene`, then `ui_resize` to the old size. Lists that lay out only the rows in view fill the tall window too. A list with a height of its own stays cut, and the scene still says how many rows are below it. The tall window does not show how the page looks at its true size, whether a scroll reaches the end, or what a phone's bars cover. Check those at the true size.
 
 `ui_scene` can narrow what it returns:
 
@@ -290,8 +290,8 @@ the list at y86-306 @8-632 moved 956 pt down, to its end
 no list moved; here: the list at y86-306 @8-632, room for 0 pt up and 1256 down
 ```
 
-- `y86-306 @8-632` is where the list shows, and where to aim. `no list moved` means the turn landed beside every list, on a list at its end, or on a chart that keeps the wheel.
-- A list inside a list may take part of a turn. Both are named, with a `;` between them.
+- `y86-306 @8-632` is where the list shows, and where to aim. `no list moved` means the turn landed beside every list, on a list at its end, or on a chart that keeps the wheel. A list that is disabled or under a modal is not named; one the app lets scroll by its bar alone is, though no turn moves it.
+- A list inside a list may take part of a turn. Both are named, with a `;` between them. One that the turn also pushed off the screen is `a list now out of view`.
 - `to its end, though its last 120 pt lie past the window` is a fault in the page: the list is taller than its window, and no scroll shows those rows.
 - The figure is the app's own. A list that loads more rows as it goes can grow past it.
 - In a `ui_batch`, each scroll before the last step gets a line: `step 1: the list at ...`.
@@ -559,24 +559,24 @@ Edges within 1 pt share a line. A near miss is an edge that 1 or 2 boxes share, 
 `ui_scene {"path": "/tmp/s.json"}` saves the whole screen as JSON and answers in one line. The app makes the folder.
 
 ```
-saved /tmp/s.json · scene 3 · settled · 304 widgets, 1 list, 15 flags
+saved /tmp/s.json · scene 3 · settled · 275 widgets, 1 list, 15 flags
 ```
 
 ```json
 {"format": 1, "scene": 3, "settled": true, "size": [640.0, 480.0], "scale": 1.0, "zoom": 1.0,
- "widgets": [{"ref": "wsw4mnm", "role": "button", "name": "Delete", "drawn": null, "value": "",
-              "parts": [], "rect": [218.0, 90.0, 55.0, 18.0], "shown": [218.0, 90.0, 55.0, 18.0],
+ "widgets": [{"ref": "w33gpkw", "role": "button", "name": "Delete", "drawn": null, "value": "",
+              "parts": [], "rect": [182.91, 86.0, 54.84, 20.0], "shown": [182.91, 86.0, 54.84, 20.0],
               "states": [], "in": "", "list": 0, "clickable": true, "tooltip": false}],
- "lists": [{"rect": [8.0, 86.0, 624.0, 220.0], "content": [8.0, 86.0, 624.0, 1476.0],
+ "lists": [{"rect": [8.0, 86.0, 464.06, 220.0], "content": [8.0, 86.0, 464.06, 1476.0],
             "vertical": true, "horizontal": false, "past": [0.0, 0.0], "to_go": [0.0, 1256.0], "in": ""}],
- "flags": [{"severity": "warn", "kind": "CUT", "detail": "...", "refs": ["w7hnzqp"]}],
+ "flags": [{"severity": "warn", "kind": "OFFSCREEN", "detail": "w7yyr6d \"keys seen: 0\" 11 pt past the bottom edge", "refs": ["w7yyr6d"]}],
  "covers": []}
 ```
 
 - A box is `[x, y, width, height]` in points, as `region` takes it. A pair is across, then down.
 - Every widget is there. One scrolled out has the state `hidden`, and `shown` is null.
 - `name` and `value` are whole, as the app wrote them. `drawn` holds the words on screen when an ellipsis cuts them short. `states` are the words a `table` prints. `parts` are the runs of words one control draws, each with its left and right edges.
-- `list` counts into `lists`, from 0. `past` is what lies before the part in view, and `to_go` what lies after: 0 at the end. Both are null when the app's egui does not tell.
+- `list` counts into `lists`, from 0. A list's `rect` is the part of its rows in view, so it can be narrower than the box a scroll names. `past` is what lies before the part in view, and `to_go` what lies after: 0 at the end. Both are null for a list whose place egui does not tell.
 - `refs` name the widgets a flag is about.
 - `covers` holds a phone's bars and keyboard, by `kind` and `rect`.
 - `format` counts up when a field changes its meaning. New fields may come at any time.
