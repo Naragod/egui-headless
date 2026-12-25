@@ -7,6 +7,7 @@ mod cover;
 mod diff;
 mod edges;
 mod flags;
+mod fold;
 mod grid;
 mod json;
 mod model;
@@ -215,6 +216,17 @@ pub struct Flag {
     pub detail: String,
     /// Refs of the widgets the flag concerns, for `root` and `region` reads.
     pub refs: Vec<String>,
+    /// How it joins flags of the same cause on one line; `None` for a fault of its own.
+    pub fold: Option<Fold>,
+}
+
+/// A flag in two parts, so those of one cause print together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fold {
+    /// The cause, worded the same for each flag it raises.
+    pub what: String,
+    /// What this one flag is about.
+    pub who: String,
 }
 
 /// What the runner knows about a read that the frame alone cannot tell. The scene builder

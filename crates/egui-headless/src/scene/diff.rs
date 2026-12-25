@@ -1,10 +1,11 @@
 //! What changed between two scenes, as lines or as a summary.
 
 use super::cover::keyboard_moved;
+use super::fold::{bare_lines, flag_lines};
 use super::words::words;
 use super::write::{
-    CELL_GAP, flag_line, flag_lines, focus_words, motion, place, quoted_list, row_groups, row_line,
-    shown_words, taken_out, value_part, write,
+    CELL_GAP, focus_words, motion, place, quoted_list, row_groups, row_line, shown_words,
+    taken_out, value_part, write,
 };
 use super::{Filter, Flag, Scene, Widget, tooltip};
 use crate::protocol::{Format, Severity};
@@ -55,11 +56,11 @@ pub fn reads_differ(before: &Scene, after: &Scene) -> bool {
 }
 
 /// What one hover of many shows: each tooltip on screen, or `no tooltip`, then each flag
-/// raised since `before`, the last read, on a line of its own.
+/// raised since `before`, the last read, on lines of their own.
 pub fn hover_card(before: &Scene, after: &Scene) -> String {
     let mut out = tooltip::cards(after);
-    for f in fresh_flags(before, after) {
-        let _ = write!(out, "\n  {}", flag_line(f, ""));
+    for line in bare_lines(&fresh_flags(before, after)) {
+        let _ = write!(out, "\n  {line}");
     }
     out
 }
@@ -78,7 +79,7 @@ fn diff_with(before: &Scene, after: &Scene, always_focus: bool) -> String {
     if changes.lines.is_empty() && same && fresh.is_empty() {
         return format!("{head}no changes\n{}", lines_text(&[], &notes));
     }
-    let flags = flag_lines(&fresh, "new ");
+    let flags = flag_lines(&fresh, "new ", false);
     let full = format!("{head}{}{flags}", lines_text(&changes.lines, &notes));
     match full.len() > SUMMARY_FLOOR
         && full.len() > write(after, Format::Rows, &Filter::default()).len()

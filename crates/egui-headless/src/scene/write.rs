@@ -1,6 +1,7 @@
 //! The scene as text: `rows` (default), `table`, `find`, and `diff`.
 
 use super::cover::keyboard_words;
+use super::fold::flag_lines;
 use super::refs::{ROW_BAND, TALL};
 use super::words::{holds_whole, holds_words, words, words_in};
 use super::{CoverKind, Filter, Flag, Scene, Viewport, Widget, tooltip};
@@ -33,7 +34,11 @@ pub fn write(s: &Scene, format: Format, filter: &Filter) -> String {
     };
     out.push_str(&body);
     out.push_str(&hidden_notes(s, root, filter.region));
-    out.push_str(&flag_lines(&kept_flags(s, filter, &kept, whole), ""));
+    out.push_str(&flag_lines(
+        &kept_flags(s, filter, &kept, whole),
+        "",
+        filter.full,
+    ));
     out
 }
 
@@ -612,22 +617,6 @@ fn viewport_name(v: &Viewport) -> String {
         true => at,
         false => format!("{at} in \"{}\"", words(&v.container)),
     }
-}
-
-pub(super) fn flag_lines(flags: &[&Flag], prefix: &str) -> String {
-    if flags.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("flags:\n");
-    for f in flags {
-        let _ = writeln!(out, "{}", flag_line(f, prefix));
-    }
-    out
-}
-
-pub(super) fn flag_line(f: &Flag, prefix: &str) -> String {
-    let severity = format!("{:?}", f.severity).to_lowercase();
-    format!("! {prefix}{severity} {} {}", f.kind, f.detail)
 }
 
 /// Where a box sits, as a scene row names it: its top, then its left and right edges.

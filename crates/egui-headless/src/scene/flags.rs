@@ -5,8 +5,8 @@ use super::viewports::viewport_of;
 use super::words::words;
 use super::write::place;
 use super::{
-    Blocked, COVERED_READ, Fill, FillKind, Flag, Scene, Section, TextRun, Tooltip, Widget, align,
-    cover, tooltip,
+    Blocked, COVERED_READ, Fill, FillKind, Flag, Fold, Scene, Section, TextRun, Tooltip, Widget,
+    align, cover, tooltip,
 };
 use crate::protocol::Severity;
 use egui::{Color32, Pos2, Rect};
@@ -89,6 +89,18 @@ pub(super) fn flag(severity: Severity, kind: Kind, detail: String, refs: Vec<Str
         kind: kind.name(),
         detail,
         refs,
+        fold: None,
+    }
+}
+
+impl Flag {
+    /// Joins others of the same cause on one line.
+    fn folding(self, what: impl Into<String>, who: String) -> Self {
+        let what = what.into();
+        Self {
+            fold: Some(Fold { what, who }),
+            ..self
+        }
     }
 }
 
@@ -285,12 +297,12 @@ fn low_contrast(s: &Scene) -> Vec<Flag> {
             r if r < floor => Severity::Warn,
             _ => continue,
         };
-        out.push(flag(
-            severity,
-            Kind::LowContrast,
-            format!("\"{}\" {ratio:.1}:1, floor {floor}", words(&t.text)),
-            refs_of(s, t),
-        ));
+        let (who, what) = (
+            format!("\"{}\"", words(&t.text)),
+            format!("{ratio:.1}:1, floor {floor}"),
+        );
+        let detail = format!("{who} {what}");
+        out.push(flag(severity, Kind::LowContrast, detail, refs_of(s, t)).folding(what, who));
     }
     out
 }
@@ -352,24 +364,20 @@ fn offscreen(s: &Scene) -> Vec<Flag> {
         if w.viewport.is_some() && !in_view.is_positive() {
             continue;
         }
-        let detail = match screen.intersects(w.rect) {
-            true => format!(
-                "{} \"{}\" {by:.0} pt past the {edge} edge",
-                w.r#ref,
-                words(&w.name)
+        let named = format!("{} \"{}\"", w.r#ref, words(&w.name));
+        let (detail, what, who) = match screen.intersects(w.rect) {
+            true => (
+                format!("{named} {by:.0} pt past the {edge} edge"),
+                format!("past the {edge} edge"),
+                format!("{named} {by:.0} pt"),
             ),
-            false => format!(
-                "{} \"{}\" lies wholly past the {edge} edge",
-                w.r#ref,
-                words(&w.name)
-            ),
+            false => {
+                let what = format!("wholly past the {edge} edge");
+                (format!("{named} lies {what}"), what, named)
+            }
         };
-        out.push(flag(
-            Severity::Warn,
-            Kind::Offscreen,
-            detail,
-            vec![w.r#ref.clone()],
-        ));
+        let refs = vec![w.r#ref.clone()];
+        out.push(flag(Severity::Warn, Kind::Offscreen, detail, refs).folding(what, who));
     }
     out
 }
@@ -386,16 +394,11 @@ fn unlabelled(s: &Scene) -> Vec<Flag> {
                 && !w.is_scrollbar()
         })
         .map(|w| {
-            flag(
-                Severity::Error,
-                Kind::Unlabelled,
-                format!(
-                    "clickable {} {} {} has no name or words",
-                    w.r#ref,
-                    w.role,
-                    place(w.rect)
-                ),
-                vec![w.r#ref.clone()],
+            let (r, role, at) = (&w.r#ref, &w.role, place(w.rect));
+            let detail = format!("clickable {r} {role} {at} has no name or words");
+            flag(Severity::Error, Kind::Unlabelled, detail, vec![r.clone()]).folding(
+                format!("clickable {role} with no name or words"),
+                format!("{r} {at}"),
             )
         })
         .collect()
@@ -433,17 +436,10 @@ fn covered(s: &Scene, shares: &[f32]) -> Vec<Flag> {
         .zip(shares.iter().copied())
         .filter(|(w, share)| w.clickable && *share > COVERED_SHARE)
         .map(|(w, share)| {
-            flag(
-                Severity::Warn,
-                Kind::Covered,
-                format!(
-                    "{} \"{}\" {:.0}% hidden under later paint",
-                    w.r#ref,
-                    words(&w.name),
-                    share * 100.0
-                ),
-                vec![w.r#ref.clone()],
-            )
+            let who = format!("{} \"{}\" {:.0}%", w.r#ref, words(&w.name), share * 100.0);
+            let what = "hidden under later paint";
+            let refs = vec![w.r#ref.clone()];
+            flag(Severity::Warn, Kind::Covered, format!("{who} {what}"), refs).folding(what, who)
         })
         .collect()
 }
