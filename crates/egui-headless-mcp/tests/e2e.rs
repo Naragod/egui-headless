@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -117,6 +118,21 @@ fn crash(stream: &std::net::TcpStream) -> ! {
     std::process::exit(101);
 }
 
+/// Saves a scene that shows "Milk". The first one has the fault `FAKE_SCENE` names.
+fn save_scene(id: u64, path: &str) -> Reply {
+    static SAVED: AtomicBool = AtomicBool::new(false);
+    let fault = std::env::var("FAKE_SCENE").unwrap_or_default();
+    let first = !SAVED.swap(true, Ordering::Relaxed);
+    let flags = match first && !fault.is_empty() {
+        true => json!([{ "severity": "error", "kind": "CUT", "detail": fault, "refs": [] }]),
+        false => json!([]),
+    };
+    let milk = json!({ "role": "label", "name": "Milk", "value": "", "shown": [0, 0, 9, 9] });
+    let scene = json!({ "settled": true, "widgets": [milk], "flags": flags });
+    std::fs::write(path, scene.to_string()).expect("write the scene");
+    Reply::ok(id, "saved")
+}
+
 fn answer(env: Envelope) -> Reply {
     let id = env.id;
     if env.token != TOKEN {
@@ -157,6 +173,22 @@ fn answer(env: Envelope) -> Reply {
         request if clicks(request, "wsay") => {
             eprintln!("clicked wsay");
             Reply::ok(id, "ok")
+        }
+        // An act on a name is refused, so a saved test must act on the ref its reveal gave.
+        Request::Reveal { .. } => with("wfound", json!({ "ref": "wfound" })),
+        Request::Click {
+            target: Target::Named { .. },
+            ..
+        } if std::env::var("FAKE_SCENE").is_ok() => {
+            Reply::err(id, ErrorKind::BadRequest, "not brought into view")
+        }
+        Request::PressKey { .. } if std::env::var("FAKE_SCENE").is_ok() => {
+            Reply::ok(id, "the key was sent; it changed no row or state")
+        }
+        Request::SaveScene { path, .. } => save_scene(id, path),
+        Request::Log { .. } if std::env::var("FAKE_WORKER_PANIC").is_ok() => {
+            let panic = json!({ "seq": 0, "kind": "panic", "text": "could not save" });
+            with("", json!({ "records": [panic], "next": 1 }))
         }
         Request::WaitFor { text, .. } if text == "slow" => {
             std::thread::sleep(Duration::from_secs(1));
@@ -1794,9 +1826,15 @@ fn measures_reply_sizes() {
 
 /// Runs `egui-headless-mcp test` on `file`: its exit code, and all it printed.
 fn run_saved(file: &std::path::Path) -> (Option<i32>, String) {
+    run_saved_with(&[], file)
+}
+
+/// The same from a shell with these settings of its own.
+fn run_saved_with(vars: &[(&str, &str)], file: &std::path::Path) -> (Option<i32>, String) {
     let ran = Command::new(env!("CARGO_BIN_EXE_egui-headless-mcp"))
         .arg("test")
         .arg(file)
+        .envs(vars.iter().copied())
         .stdin(Stdio::null())
         .output()
         .expect("run");
@@ -1831,14 +1869,69 @@ fn a_wrong_saved_test_exits_with_2_and_says_why() {
     );
 }
 
+/// Writes a saved test of the fake app on one screen, with these steps after a click on Add.
+fn saved_fake(dir: &std::path::Path, env: Value, steps: Value) -> PathBuf {
+    saved_demo(dir, |test| {
+        let app = fake(env);
+        test["app"] = json!({"command": app["command"], "args": app["args"], "env": app["env"]});
+        test["screens"] = json!(["mac"]);
+        let add = [json!({"tool": "ui_click", "name": "Add"})];
+        let steps = steps.as_array().expect("steps");
+        test["steps"] = add.iter().chain(steps).cloned().collect();
+    })
+}
+
+#[test]
+fn a_saved_test_acts_on_the_ref_its_reveal_gave_and_doubts_what_proves_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let steps = json!([
+        {"tool": "ui_wait_for", "text": "Milk"},
+        {"tool": "ui_press_key", "key": "F5"},
+        {"tool": "ui_press_key", "key": "F5", "only": ["phone"]}
+    ]);
+    let file = saved_fake(dir.path(), json!({"FAKE_SCENE": ""}), steps);
+    let (code, said) = run_saved(&file);
+    assert_eq!(code, Some(0), "{said}");
+    for line in [
+        "warn  step 2 waits for \"Milk\", which already showed before step 1",
+        "warn  step 3 ui_press_key \"F5\" changed nothing",
+        "note  step 4 ui_press_key \"F5\" is for no screen here",
+    ] {
+        assert!(said.contains(line), "{line} in {said}");
+    }
+}
+
+#[test]
+fn a_fault_before_the_first_step_fails_a_saved_test() {
+    let dir = tempfile::tempdir().expect("dir");
+    let env = json!({"FAKE_SCENE": "\"Total\" shows 5 of 9 pt wide"});
+    let (code, said) = run_saved(&saved_fake(dir.path(), env, json!([])));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("error CUT \"Total\" shows"), "{said}");
+}
+
+#[test]
+fn a_panic_that_no_screen_shows_fails_a_saved_test() {
+    let dir = tempfile::tempdir().expect("dir");
+    let env = json!({"FAKE_SCENE": "", "FAKE_WORKER_PANIC": "1"});
+    let (code, said) = run_saved(&saved_fake(dir.path(), env, json!([])));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("main thread: could not save"), "{said}");
+}
+
+#[test]
+fn a_saved_test_refuses_a_shell_with_settings_of_its_own() {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = saved_fake(dir.path(), json!({}), json!([]));
+    let (code, said) = run_saved_with(&[("EGUI_HEADLESS_THEME", "light")], &file);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("EGUI_HEADLESS_THEME is set"), "{said}");
+}
+
 #[test]
 fn a_saved_test_whose_app_never_starts_fails_with_its_last_words() {
     let dir = tempfile::tempdir().expect("dir");
-    let file = saved_demo(dir.path(), |test| {
-        let app = fake(json!({"FAKE_EXIT": "1"}));
-        test["app"] = json!({"command": app["command"], "args": app["args"], "env": app["env"]});
-        test["screens"] = json!(["mac"]);
-    });
+    let file = saved_fake(dir.path(), json!({"FAKE_EXIT": "1"}), json!([]));
     let (code, said) = run_saved(&file);
     assert_eq!(code, Some(1), "{said}");
     assert!(
