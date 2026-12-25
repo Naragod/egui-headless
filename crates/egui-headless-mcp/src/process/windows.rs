@@ -6,14 +6,14 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus};
+use std::process::{ChildStdin, Command, ExitStatus};
 use std::ptr::null_mut;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use process_wrap::std::{
     ChildWrapper, CommandWrap, CreationFlags, JobObject, JobObjectChild, JobObjectHandle,
-    KillOnDrop, resume_process,
+    resume_process,
 };
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
 use windows_sys::Win32::Foundation::{
@@ -60,17 +60,15 @@ pub struct Tree {
 
 impl Tree {
     /// Starts `command`, and hands back its stdin when that is a pipe. It runs nothing until
-    /// the job has its limits; a failure on the way drops it, which kills it.
+    /// the job has its limits.
     pub fn start(command: Command) -> io::Result<(Self, Option<ChildStdin>)> {
         let mut leader = CommandWrap::from(command)
             .wrap(CreationFlags(CREATE_NO_WINDOW | CREATE_SUSPENDED))
             .wrap(JobObject)
-            .wrap(KillOnDrop)
             .spawn()?;
-        let job = job_of(leader.as_ref()).ok_or_else(|| io::Error::other("the app has no job"))?;
-        allow_breakaway(&job)?;
-        let process = leader.process_handle();
-        resume_process(process.ok_or_else(|| io::Error::other("the app has no process"))?)?;
+        let job = release(leader.as_ref()).inspect_err(|_| {
+            let _ = leader.start_kill();
+        })?;
         let stdin = leader.stdin().take();
         let tree = Self {
             id: leader.id(),
@@ -105,7 +103,7 @@ impl Tree {
     /// whole job has ended, so this asks the process inside.
     pub fn exit_status(&self) -> Option<ExitStatus> {
         let mut leader = lock(&self.leader);
-        // SAFETY: a look at the exit changes nothing the wrappers keep.
+        // SAFETY: a look at the exit changes nothing the wrapper keeps.
         let process = unsafe { leader.try_inner_child_mut() }?;
         process.try_wait().ok().flatten()
     }
@@ -126,28 +124,33 @@ impl Tree {
         read != 0 && counts.ActiveProcesses > 0
     }
 
-    /// Waits for the whole job to end.
+    /// Waits for the leader to exit. The wrapper's own `wait` would wait for the whole job.
     pub fn wait(&self) {
-        let _ = lock(&self.leader).wait();
+        let mut leader = lock(&self.leader);
+        // SAFETY: a wait for the exit changes nothing the wrapper keeps.
+        if let Some(process) = unsafe { leader.try_inner_child_mut() } {
+            let _ = process.wait();
+        }
     }
 }
 
-/// The job, which sits a wrapper or two down.
-fn job_of(mut child: &dyn ChildWrapper) -> Option<JobObjectHandle> {
-    loop {
-        if let Some(job) = (child as &dyn Any).downcast_ref::<JobObjectChild>() {
-            return Some(job.job_handle().clone());
-        }
-        if (child as &dyn Any).is::<Child>() {
-            return None;
-        }
-        child = child.inner();
-    }
+/// Sets the limits of the job a suspended `leader` is in, then lets it run.
+fn release(leader: &dyn ChildWrapper) -> io::Result<JobObjectHandle> {
+    let leader = (leader as &dyn Any)
+        .downcast_ref::<JobObjectChild>()
+        .ok_or_else(|| io::Error::other("the app has no job"))?;
+    let process = leader
+        .process_handle()
+        .ok_or_else(|| io::Error::other("the app has no process"))?;
+    set_limits(leader.job_handle())?;
+    resume_process(process)?;
+    Ok(leader.job_handle().clone())
 }
 
-/// Lets a process that asks to leave the job do so, as cargo's own job does: a build's shared
-/// compiler cache outlives the build. The call replaces every limit, so it sets the kill again.
-fn allow_breakaway(job: &JobObjectHandle) -> io::Result<()> {
+/// Ends the job's processes when its last handle closes, as when this server is killed. One
+/// that asks to leave the job may, as from cargo's own: a build's shared compiler cache
+/// outlives the build.
+fn set_limits(job: &JobObjectHandle) -> io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags =
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
