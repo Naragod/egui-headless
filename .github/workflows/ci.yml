@@ -49,9 +49,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Without --all-targets: a crate the bench pulls in takes a C compiler for the target.
+      # The app crate without --all-targets: a crate its bench pulls in takes a C compiler for
+      # the target.
       - run: cargo clippy --locked -p egui-headless --target x86_64-pc-windows-msvc -- -D warnings
       - run: cargo clippy --locked -p egui-headless --target aarch64-pc-windows-msvc -- -D warnings
+      - run: cargo clippy --locked -p egui-headless-mcp --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - run: cargo clippy --locked -p egui-headless-mcp --all-targets --target aarch64-pc-windows-msvc -- -D warnings
       - run: cargo check --locked -p egui-headless-mcp --target aarch64-linux-android
 
   test:
@@ -62,10 +65,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-latest, backend: vulkan, packages: --workspace }
-          - { name: macOS, os: macos-latest, backend: metal, packages: --workspace }
-          # The MCP server runs on macOS and Linux alone.
-          - { name: Windows, os: windows-latest, backend: dx12, packages: -p egui-headless }
+          - { name: Linux, os: ubuntu-latest, backend: vulkan }
+          - { name: macOS, os: macos-latest, backend: metal }
+          - { name: Windows, os: windows-latest, backend: dx12 }
     env:
       WGPU_BACKEND: ${{ matrix.backend }}
     steps:
@@ -84,7 +86,6 @@ jobs:
           tool: nextest@0.9.154
           fallback: none
       # One process per test: Windows' CPU renderer crashes when two tests share one.
-      - run: cargo nextest run --locked --profile ci ${{ matrix.packages }}
+      - run: cargo nextest run --locked --profile ci --workspace
       - name: The demo app, driven by the MCP server
-        if: runner.os != 'Windows'
         run: cargo nextest run --locked --profile ci -p egui-headless-mcp --test e2e --run-ignored only demo
