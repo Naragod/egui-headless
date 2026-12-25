@@ -55,6 +55,9 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - `ui_edges` lists the left and right edges boxes share and calls out a near miss: an edge a few points off a column.
 - `(faded)` words were faded by a hover on purpose; they skip the contrast check.
 - `(hidden)` rows are scrolled out. Scroll first: `ui_scroll {"ref": "...", "dy": -300}`. A click on a hidden, covered, or disabled ref is refused.
+- A scroll or swipe says what it moved, with `observe: "none"` too: `the list at y86-306 @8-632 moved 300 pt down, 956 pt to go`. `no list moved` means it changed no list: aim inside one of those it names. `to its end` means stop.
+- A long page in one read: `ui_resize` to a height of 3000, `ui_scene`, resize back.
+- A script that checks the screen: `ui_scene {"path": "/tmp/s.json"}` saves all of it as JSON, hidden rows too. The guide lists the fields.
 - After `ui_press_key`, the `focus` line names the widget the next key reaches.
 - `no changes: the click was sent to ...` means the act landed and nothing came of it. A color or a chart line can still change with no row to show it: picture the region.
 - A ref from an earlier run works once the app restarts, with a `note:` on what it names now. One of several alike is refused until you read the screen.

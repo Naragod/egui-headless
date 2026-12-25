@@ -168,6 +168,8 @@ y456 | wi24i4n:checkbox ""(on,hidden) @8-28 | label "Water plants 3"(hidden) @36
 
 A list that lays out only the rows in view, like one drawn with `ScrollArea::show_rows`, says so: `(the list at y19-119 runs on 21886 pt below with nothing laid out; rows there may show only once scrolled into view)`. `ui_find` cannot reach those rows; scroll, then find again.
 
+To read a long page in one go, make the window tall, read, and put it back: `ui_resize {"width": 640, "height": 3000}`, then `ui_scene`, then `ui_resize` to the old size. Lists that lay out only the rows in view fill the tall window too. It does not show how the page looks at its true size, whether a scroll reaches the end, or what a phone's bars cover. Check those at the true size.
+
 `ui_scene` can narrow what it returns:
 
 | Argument | Example | Returns |
@@ -277,6 +279,22 @@ no changes: the click was sent at 600,470, and no control took it; it changed no
 - `no changes on screen, but the app sent a window or clipboard command` means the work left the window. Read `app_log`.
 - The reply covers what the screen did until it settled. Work that lands later, like a slow load, is not in it: use `ui_wait_for`.
 - Rows hold words, states, and places. A new color or a moved chart line changes no row. Take a `ui_screenshot` of the region to see those.
+
+### What a scroll moved
+
+A `ui_scroll` or a `ui_swipe` says which lists moved, how far, and how far each can still go. With `observe: "none"` the status holds it. Else it is the last line.
+
+```
+ok · scene 8 · settled · the list at y86-306 @8-632 moved 300 pt down, 956 pt to go
+the list at y86-306 @8-632 moved 956 pt down, to its end
+no list moved; here: the list at y86-306 @8-632, room for 0 pt up and 1256 down
+```
+
+- `y86-306 @8-632` is where the list shows, and where to aim. `no list moved` means the turn landed beside every list, on a list at its end, or on a chart that keeps the wheel.
+- A list inside a list may take part of a turn. Both are named, with a `;` between them.
+- `to its end, though its last 120 pt lie past the window` is a fault in the page: the list is taller than its window, and no scroll shows those rows.
+- The figure is the app's own. A list that loads more rows as it goes can grow past it.
+- In a `ui_batch`, each scroll before the last step gets a line: `step 1: the list at ...`.
 
 ### When most of the page changed
 
@@ -536,6 +554,35 @@ The demo has no near miss. On a page whose switch sits off the column under it, 
 
 Edges within 1 pt share a line. A near miss is an edge that 1 or 2 boxes share, 2 to 12 pt off a line that 3 or more share, on its side. A box set in from an outlined box whose edge is the column's sits in the frame's margin, and is no miss; nor is the frame round a column.
 
+## A scene for a script
+
+`ui_scene {"path": "/tmp/s.json"}` saves the whole screen as JSON and answers in one line. The app makes the folder.
+
+```
+saved /tmp/s.json · scene 3 · settled · 304 widgets, 1 list, 15 flags
+```
+
+```json
+{"format": 1, "scene": 3, "settled": true, "size": [640.0, 480.0], "scale": 1.0, "zoom": 1.0,
+ "widgets": [{"ref": "wsw4mnm", "role": "button", "name": "Delete", "drawn": null, "value": "",
+              "parts": [], "rect": [218.0, 90.0, 55.0, 18.0], "shown": [218.0, 90.0, 55.0, 18.0],
+              "states": [], "in": "", "list": 0, "clickable": true, "tooltip": false}],
+ "lists": [{"rect": [8.0, 86.0, 624.0, 220.0], "content": [8.0, 86.0, 624.0, 1476.0],
+            "vertical": true, "horizontal": false, "past": [0.0, 0.0], "to_go": [0.0, 1256.0], "in": ""}],
+ "flags": [{"severity": "warn", "kind": "CUT", "detail": "...", "refs": ["w7hnzqp"]}],
+ "covers": []}
+```
+
+- A box is `[x, y, width, height]` in points, as `region` takes it. A pair is across, then down.
+- Every widget is there. One scrolled out has the state `hidden`, and `shown` is null.
+- `name` and `value` are whole, as the app wrote them. `drawn` holds the words on screen when an ellipsis cuts them short. `states` are the words a `table` prints. `parts` are the runs of words one control draws, each with its left and right edges.
+- `list` counts into `lists`, from 0. `past` is what lies before the part in view, and `to_go` what lies after: 0 at the end. Both are null when the app's egui does not tell.
+- `refs` name the widgets a flag is about.
+- `covers` holds a phone's bars and keyboard, by `kind` and `rect`.
+- `format` counts up when a field changes its meaning. New fields may come at any time.
+- `path` goes with no `root`, `region`, `format`, `full`, or `min_severity`. Filter the file.
+- The refs in the file work in the next call. The next diff still runs from your last read.
+
 ## Pictures
 
 `ui_screenshot` takes `region`, `[x, y, width, height]` in points, for the part you need, and `scale`, at most 4, like `0.5` for half the width and height. A picture costs about its pixels over 750 in tokens: the whole 1280x780 window about 1,300, a 300x200 card about 80. `path` saves it, and makes the folders it names, with no image tokens.
@@ -605,7 +652,7 @@ Tips:
 
 - Put steps that go together in one `ui_batch`: type then Enter, a Tab walk, fill and submit, open then check then close. Steps before the last read nothing, and the batch returns one reply. A batch may end in `ui_wait_for`; the reply says `step 3 found "Saved": wivx7xt label "Saved" y57 @8-48`, then what every step changed. Each key step before the last says where focus went: `step 1 focus wkrwas4 button "Help"`.
 - Grade many hovers with one `ui_hover_many`, not a `ui_hover` each.
-- Use `observe: "none"` on a step whose result you do not need, like a scroll. Then read with `ui_find`.
+- Use `observe: "none"` on a step whose result you do not need, like a scroll, whose status still says what moved. Then read with `ui_find`.
 - Read the part you need: `ui_find`, or `ui_scene` with `root` or `region`, before a whole `ui_scene`.
 - Take a picture for color, icons, chart shapes, or a last proof, of the `region` you need. Never take one to read words the scene gives.
 - Seed data with an app command, not by clicking.
@@ -725,4 +772,4 @@ Connect to `addr` over TCP. Send one JSON line per request, with the token, an `
 → {"token": "c767…", "id": 7, "op": "command", "name": "seed", "args": {"n": 3}}
 ```
 
-The ops are `info`, `scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `changes`, `wait_for`, `wait_gone`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
+The ops are `info`, `scene`, `save_scene`, `find`, `edges`, `click`, `tap`, `hold`, `swipe`, `pinch`, `hover`, `hover_many`, `type_text`, `press_key`, `scroll`, `drag`, `drop_files`, `set_clipboard`, `resize`, `screenshot`, `changes`, `wait_for`, `wait_gone`, `command`, and `log`. Each field is in [`protocol.rs`](../crates/egui-headless/src/protocol.rs). A failed answer has `"ok": false` and an `error` kind, like `"error": "ref_gone"`.
