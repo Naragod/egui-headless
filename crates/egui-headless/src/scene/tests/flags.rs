@@ -1075,3 +1075,43 @@ fn a_modals_button_over_page_words_is_not_covered_and_the_words_are() {
         "{flags:?}"
     );
 }
+
+#[test]
+fn an_icon_has_the_lower_floor_and_a_letter_does_not() {
+    // 3.5:1 on white: over the floor for an icon, under the one for words.
+    let gray = Color32::from_gray(136);
+    let faint_mark =
+        |mark: &'static str| faint(move |ui| words_at(ui, pos2(100.0, 100.0), mark, gray)).len();
+    assert_eq!(faint_mark("×"), 0);
+    assert_eq!(faint_mark("✔\u{FE0F}"), 0, "a selector is no second mark");
+    assert_eq!(
+        faint_mark("\u{E001}\u{E002}"),
+        0,
+        "an icon font's own marks"
+    );
+    assert_eq!(faint_mark("x"), 1);
+    assert_eq!(faint_mark("7"), 1);
+    assert_eq!(faint_mark("××"), 1);
+}
+
+#[test]
+fn unlabelled_notes_words_a_control_only_paints() {
+    let s = scene(|ui| {
+        let tile = at(20.0, 20.0, 100.0, 30.0);
+        let _ = ui.interact(tile, egui::Id::unique("tile"), Sense::click());
+        ui.painter().rect_filled(tile, 0.0, NAVY);
+        words_at(ui, tile.center(), "Pay rent", Color32::WHITE);
+        ui.add_space(60.0);
+        let _ = ui.button("Save");
+    });
+    let found = kinds(&s, "UNLABELLED");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Severity::Note);
+    assert!(
+        found[0]
+            .1
+            .contains("\"Pay rent\" words painted, with no name"),
+        "{}",
+        found[0].1
+    );
+}

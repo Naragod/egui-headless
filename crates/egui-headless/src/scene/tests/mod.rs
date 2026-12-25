@@ -11,6 +11,7 @@ mod lists;
 mod names;
 mod paint;
 mod refs;
+mod targets;
 mod tooltips;
 
 use super::*;

@@ -600,3 +600,14 @@ fn a_hold_by_an_old_ref_names_it_when_the_picture_is_not_saved() {
     let note = format!("\nnote: this run had not shown {old} yet; here it is button \"Press\"");
     assert!(failed.contains(&note), "{failed}");
 }
+
+#[test]
+fn a_run_with_a_finger_alone_says_what_a_finger_may_miss() {
+    let small = |surface| {
+        let (_app, mut c) = page(surface);
+        let text = c.ok(json!({ "op": "scene" })).text;
+        text.contains("note SMALL_TARGET small for a finger: ")
+    };
+    assert_eq!(["phone", "tablet"].map(small), [true; 2]);
+    assert_eq!(["mac", "windows"].map(small), [false; 2]);
+}
