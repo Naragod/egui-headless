@@ -7,15 +7,16 @@ mod client;
 mod launch;
 mod logs;
 mod outcome;
+mod process;
 mod schema;
 mod server;
 
 use std::sync::Arc;
 
 use rmcp::ServiceExt;
-use tokio::signal::unix::{SignalKind, signal};
 
 fn main() {
+    process::keep_stdio_private();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -42,27 +43,10 @@ async fn serve() {
         Ok(service) => {
             tokio::select! {
                 _ = service.waiting() => {}
-                _ = shutdown_signal() => {}
+                _ = process::shutdown_signal() => {}
             }
         }
         Err(e) => eprintln!("egui-headless-mcp: {e}"),
     }
     apps.stop_all().await;
-}
-
-async fn shutdown_signal() {
-    let streams = [
-        SignalKind::terminate(),
-        SignalKind::interrupt(),
-        SignalKind::hangup(),
-    ]
-    .map(signal);
-    let [Ok(mut term), Ok(mut int), Ok(mut hup)] = streams else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
-        _ = hup.recv() => {}
-    }
 }
