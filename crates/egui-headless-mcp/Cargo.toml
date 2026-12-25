@@ -18,8 +18,17 @@ serde_json.workspace = true
 rmcp = { version = "3.13", default-features = false, features = ["server", "transport-io", "macros"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "signal", "sync"] }
-libc = "0.2"
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Starts an app inside a job object, which ends it and all it started when this server goes.
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "creation-flags", "kill-on-drop"] }
+# Finds programs such as `npm.cmd`, which the system does not.
+which = "8"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [lints]
 workspace = true
