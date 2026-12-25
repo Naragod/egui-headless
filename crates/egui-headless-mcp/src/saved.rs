@@ -631,9 +631,10 @@ mod tests {
         let Request::DropFiles { paths, .. } = &saved.screens[0].acts[0].request else {
             panic!("a drop");
         };
-        // Compared as paths, since Windows joins them by its own mark.
-        let paths: Vec<&Path> = paths.iter().map(Path::new).collect();
-        assert_eq!(paths, ["/tests/cat.png", "/abs.png"].map(Path::new));
+        // Windows puts the drive in front and joins by its own mark.
+        let whole = |path| std::path::absolute(path).expect("a path");
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        assert_eq!(paths, ["/tests/cat.png", "/abs.png"].map(whole));
     }
 
     #[test]
