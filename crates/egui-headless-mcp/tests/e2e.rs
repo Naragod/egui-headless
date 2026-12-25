@@ -1392,6 +1392,31 @@ fn drives_the_demo_app() {
     ));
     assert!(saved.exists());
 
+    // A scene saved for a script holds refs that work, and says so in one line.
+    let saved = dir.path().join("scene.json");
+    let path = saved.display().to_string();
+    let said = ok(mcp.call("ui_scene", json!({"path": path})));
+    assert!(
+        said.starts_with(&format!("saved {path} · scene ")),
+        "{said}"
+    );
+    assert_eq!(said.lines().count(), 1, "{said}");
+    let scene = std::fs::read_to_string(&saved).expect("the saved scene");
+    let scene: Value = serde_json::from_str(&scene).expect("json");
+    assert_eq!(scene["size"], json!([900.0, 700.0]));
+    let widgets = scene["widgets"].as_array().expect("widgets");
+    assert!(widgets.iter().any(|w| w["ref"] == *field), "{scene}");
+
+    // A scroll inside a batch says what it moved; the last step's line ends the diff.
+    ok(mcp.call("app_command", json!({"name": "seed", "args": {"n": 60}})));
+    let down = json!({"tool": "ui_scroll", "x": 120, "y": 280, "dy": -100});
+    let scrolled = ok(mcp.call("ui_batch", json!({"steps": [down, down]})));
+    assert!(scrolled.starts_with("step 1: the list at y"), "{scrolled}");
+    let last = scrolled.lines().last().expect("a line");
+    for line in [scrolled.lines().next().expect("a line"), last] {
+        assert!(line.contains(" moved 100 pt down, "), "{scrolled}");
+    }
+
     // Attach to the same app by its ready file, then let it go.
     let list = ok(mcp.call("app_list", json!({})));
     let ready_file = log_folder(&list).join("ready.json");
@@ -1456,6 +1481,8 @@ fn a_finger_drives_the_demo_app_on_a_phone() {
         json!({"from": [120, 280], "dy": -150, "rest": true}),
     ));
     assert!(swiped.contains(r#"label "Water plants 2""#), "{swiped}");
+    let last = swiped.trim_end().lines().last().expect("a line");
+    assert!(last.contains(" pt down, "), "{swiped}");
     ok(mcp.call("app_stop", json!({})));
 }
 
