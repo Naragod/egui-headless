@@ -389,6 +389,11 @@ mod tests {
             max_ms: 5000,
         };
         assert_eq!(reply_wait(&scene), Duration::from_secs(15));
+        let save = Request::SaveScene {
+            path: "s.json".into(),
+            max_ms: 5000,
+        };
+        assert_eq!(reply_wait(&save), Duration::from_secs(15));
         assert_eq!(reply_wait(&Request::Info), Duration::from_secs(10));
         let drag = Request::Drag {
             from: target(),

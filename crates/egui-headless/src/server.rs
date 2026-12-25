@@ -604,6 +604,10 @@ mod tests {
             (r#""op":"hold","ms":10001"#, "ms takes 1 to 10000"),
             (r#""op":"hold","max_ms":60001"#, "max_ms"),
             (r#""op":"tap","max_ms":60001"#, "max_ms"),
+            (
+                r#""op":"save_scene","path":"s.json","max_ms":60001"#,
+                "max_ms",
+            ),
             (r#""op":"pinch","scale":0"#, "scale takes 0.1 to 10"),
             (r#""op":"pinch","scale":1e39"#, "scale takes 0.1 to 10"),
             (r#""op":"pinch","scale":1"#, "scale takes 0.1 to 10"),

@@ -1030,13 +1030,15 @@ fn a_saved_scene_tells_what_the_table_tells() {
 
 #[test]
 fn a_ref_from_a_saved_scene_works_in_the_next_call() {
-    let app = App::start("probe");
+    // One of several alike is refused by a ref no reply of the run has shown.
+    let app = App::start("edge");
     let mut c = app.client();
     let (reply, scene) = saved(&app, &mut c);
-    assert!(!reply.text.contains("Button"), "{}", reply.text);
-    let clicked = c.click(&saved_ref(&scene, "Copy")).text;
+    let twin = saved_ref(&scene, "Twin");
+    assert!(!reply.text.contains(&twin), "{}", reply.text);
+    let clicked = c.click(&twin).text;
     assert!(!clicked.contains("had not shown"), "{clicked}");
-    assert!(clicked.contains("probe text"), "{clicked}");
+    assert!(clicked.contains("twins clicked: 1"), "{clicked}");
 }
 
 #[test]
