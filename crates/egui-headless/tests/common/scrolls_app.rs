@@ -131,6 +131,35 @@ impl Scrolls {
                 let tall = down().min_scrolled_height(600.0);
                 self.list(ui, "list", tall, |_, ui| rows(ui, 100));
             }
+            // A page that fits holds a list that does not.
+            "wrapped" => self.list(ui, "page", down().auto_shrink(false), |app, ui| {
+                app.list(ui, "inner", down().max_height(200.0), |_, ui| rows(ui, 50));
+            }),
+            // The rows of the first are as long as both, and the window cuts the second.
+            "stacked" => {
+                self.list(ui, "top", down().max_height(200.0), |_, ui| rows(ui, 100));
+                ui.group(|ui| {
+                    let tall = down().min_scrolled_height(400.0).max_height(400.0);
+                    self.list(ui, "bottom", tall, |_, ui| rows(ui, 60));
+                });
+            }
+            "modal" => {
+                self.list(ui, "page", down(), |_, ui| rows(ui, 100));
+                egui::Modal::new(egui::Id::unique("modal")).show(ui.ctx(), |ui| ui.label("Sure?"));
+            }
+            // A list in a window that lies over the page's list, and ends past the screen.
+            "window" => {
+                self.list(ui, "page", down().auto_shrink(false), |_, ui| rows(ui, 100));
+                let window = egui::Area::new(egui::Id::unique("window")).fixed_pos([200.0, 100.0]);
+                window.constrain(false).show(ui.ctx(), |ui| {
+                    let tall = down().min_scrolled_height(500.0).max_height(500.0);
+                    self.list(ui, "tools", tall, |_, ui| rows(ui, 60));
+                });
+            }
+            "disabled" => {
+                ui.disable();
+                self.list(ui, "list", down(), |_, ui| rows(ui, 100));
+            }
             "chart" => self.chart(ui),
             "fast" => {
                 let fast = down().wheel_scroll_multiplier(vec2(1.0, 3.0));

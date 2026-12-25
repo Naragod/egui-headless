@@ -106,7 +106,7 @@ fn a_page_with_no_room_to_scroll_says_so() {
     for name in ["short", "hair"] {
         let (_app, mut c) = page(name);
         let said = down(&mut c, -100.0);
-        assert_eq!(said, "no list moved; none in view scrolls", "{name}");
+        assert_eq!(said, "no list moved; none in view can scroll", "{name}");
     }
 }
 
@@ -253,6 +253,46 @@ fn a_list_the_window_cuts_says_what_no_scroll_shows() {
 }
 
 #[test]
+fn a_list_under_another_or_over_a_page_is_not_taken_for_a_part_of_it() {
+    let (_app, mut c) = page("stacked");
+    let beside = turned(&mut c, at(600.0, 5.0), [0.0, -100.0]);
+    assert_eq!(beside.matches("the list at").count(), 2, "{beside}");
+    let end = turned(&mut c, at(50.0, 400.0), [0.0, -9000.0]);
+    assert!(end.starts_with("the list at y20"), "{end}");
+    let past = end.split_once("its last ").expect("rows past the window").1;
+    assert!(past.ends_with(" pt lie past the window"), "{end}");
+    let (_app, mut c) = page("window");
+    let end = turned(&mut c, at(250.0, 200.0), [0.0, -9000.0]);
+    assert!(end.starts_with("the list at y100-480 @200-300 "), "{end}");
+    assert!(
+        end.ends_with(", to its end, though its last 120 pt lie past the window"),
+        "{end}"
+    );
+}
+
+#[test]
+fn a_list_the_wheel_cannot_turn_is_not_offered() {
+    for name in ["modal", "disabled"] {
+        let (_app, mut c) = page(name);
+        let said = down(&mut c, -100.0);
+        assert_eq!(said, "no list moved; none in view can scroll", "{name}");
+    }
+}
+
+#[test]
+fn a_list_pushed_out_of_view_says_so() {
+    let (_app, mut c) = page("one_start");
+    let reply = c.ok(wheel(at(50.0, 60.0), [0.0, -1300.0]));
+    let said = line(&reply.text);
+    let gone = "a list now out of view moved 800 pt down, to its end";
+    assert!(said.split("; ").any(|part| part == gone), "{said}");
+    let data = reply.data.expect("data");
+    let lists = data["lists"].as_array().expect("lists");
+    let out = lists.iter().find(|l| l["moved"] == json!([0.0, 800.0]));
+    assert!(out.expect("the inner list")["rect"].is_null(), "{data}");
+}
+
+#[test]
 fn a_chart_that_takes_the_wheel_moves_no_list() {
     let (_app, mut c) = page("chart");
     let said = down(&mut c, -100.0);
@@ -382,18 +422,26 @@ fn a_scroll_read_while_it_moves_names_its_list() {
 
 #[test]
 fn a_saved_scene_tells_how_far_each_list_can_go() {
-    let (app, mut c) = page("nested");
-    down(&mut c, -500.0);
-    let file = app.dir().join("s.json");
-    c.ok(json!({ "op": "save_scene", "path": file }));
-    let scene: Value = serde_json::from_str(&common::read(&file)).expect("json");
-    let lists = scene["lists"].as_array().expect("lists");
-    let told = told(&mut c);
-    assert_eq!(lists.len(), 2, "{lists:?}");
-    for (by, most) in told {
-        let to_go = json!([0.0, most[1] - by[1]]);
-        let found = lists.iter().find(|l| l["to_go"] == to_go);
-        let found = found.unwrap_or_else(|| panic!("no {to_go} in {lists:?}"));
-        assert_eq!(found["past"], json!(by));
+    for (name, turn, count) in [
+        ("nested", -500.0, 2),
+        ("one_start", -100.0, 2),
+        ("wrapped", 0.0, 1),
+        ("wrapped", -9000.0, 1),
+    ] {
+        let (app, mut c) = page(name);
+        down(&mut c, turn);
+        let file = app.dir().join("s.json");
+        c.ok(json!({ "op": "save_scene", "path": file }));
+        let scene: Value = serde_json::from_str(&common::read(&file)).expect("json");
+        let lists = scene["lists"].as_array().expect("lists");
+        assert_eq!(lists.len(), count, "{name}: {lists:?}");
+        let scrolls = told(&mut c).into_iter().filter(|(_, most)| most[1] > 0.0);
+        for (by, most) in scrolls {
+            let to_go = json!([0.0, most[1] - by[1]]);
+            let found = lists
+                .iter()
+                .find(|l| l["to_go"] == to_go && l["past"] == json!(by));
+            assert!(found.is_some(), "{name}: no {by:?} {to_go} in {lists:?}");
+        }
     }
 }
