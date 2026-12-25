@@ -72,9 +72,11 @@ fn files(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 fn read(file: &Path) -> Result<Saved, String> {
     let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    // Some editors on Windows start a file with this mark.
+    let text = text.trim_start_matches('\u{feff}');
     let file = std::path::absolute(file).map_err(|e| e.to_string())?;
     let folder = file.parent().unwrap_or(Path::new("/"));
-    Saved::parse(&text, folder)
+    Saved::parse(text, folder)
 }
 
 /// Runs each test on each of its screens, one app at a time, and gives `say` what to print.
@@ -85,10 +87,11 @@ pub async fn run(tests: &[(String, Saved)], apps: &Apps, say: impl Fn(&str)) -> 
         let mut found = Faults::default();
         for screen in &test.screens {
             let came = run_screen(test, screen, apps, &mut found).await;
-            // This ends the app and lets go of its folder.
-            apps.stop_all().await;
             failed += usize::from(came.is_err());
             say(&screen_line(screen.name(), came));
+        }
+        for line in &test.idle {
+            say(&format!("  note  {line}"));
         }
         for line in found.lines(test.screens.len(), &test.allow) {
             say(&format!("  {line}"));
@@ -126,6 +129,7 @@ fn screen_line(name: &str, came: Result<(), String>) -> String {
     }
 }
 
+/// Runs one screen in a folder of its own, which goes once the app has ended and let go of it.
 async fn run_screen(
     test: &Saved,
     screen: &Screen,
@@ -134,8 +138,20 @@ async fn run_screen(
 ) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let folder = tempfile::tempdir().map_err(io)?;
-    let scratch = folder.path().join("scratch");
-    std::fs::create_dir(&scratch).map_err(io)?;
+    let came = run_in(folder.path(), test, screen, apps, faults).await;
+    apps.stop_all().await;
+    came
+}
+
+async fn run_in(
+    folder: &Path,
+    test: &Saved,
+    screen: &Screen,
+    apps: &Apps,
+    faults: &mut Faults,
+) -> Result<(), String> {
+    let scratch = folder.join("scratch");
+    std::fs::create_dir(&scratch).map_err(|e| e.to_string())?;
     let spec = test.spec(screen, &scratch.display().to_string());
     let started = apps.start(Some(APP.into()), spec, BUILD).await;
     let started = started.map_err(|fail| told(&fail))?;
@@ -145,7 +161,7 @@ async fn run_screen(
     }
     let run = Run {
         app: &app,
-        file: folder.path().join("scene.json"),
+        file: folder.join("scene.json"),
         test,
         screen,
     };
@@ -197,7 +213,19 @@ impl Run<'_> {
             }
             bad += usize::from(self.judge(&scene, faults));
         }
-        Ok(bad)
+        match self.panic().await.map_err(|fail| told(&fail))? {
+            Some(text) => Err(format!("the app panicked off its main thread: {text}")),
+            None => Ok(bad),
+        }
+    }
+
+    /// The first panic the app logged. One on a worker thread leaves the screen as it was.
+    async fn panic(&self) -> Result<Option<String>, Fail> {
+        let log = self.send(&Request::Log { since: 0 }).await?.data;
+        let records = log.as_ref().and_then(|d| d["records"].as_array());
+        let mut records = records.into_iter().flatten();
+        let panic = records.find(|r| r["kind"] == "panic");
+        Ok(panic.map(|r| r["text"].as_str().unwrap_or_default().to_owned()))
     }
 
     fn judge(&self, scene: &Value, faults: &mut Faults) -> bool {
@@ -254,7 +282,7 @@ fn proves_nothing(wait: &Act, acted: usize, was: &Value) -> Option<String> {
         None => "words, or a role",
     };
     Some(format!(
-        "step {} waits for {text:?}, which {then} before step {acted}, so it proves nothing; give other {way_out}",
+        "step {} waits for {text:?}, which {then} before step {acted}, so it proves nothing about that step; give other {way_out}",
         wait.number
     ))
 }

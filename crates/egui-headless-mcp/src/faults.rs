@@ -1,6 +1,6 @@
 //! The faults a saved test met, each said once however many screens and steps showed it. Pure.
 
-use egui_headless::text::holds_words;
+use egui_headless::text::{holds_whole_words, holds_words};
 use serde_json::Value;
 
 use crate::saved::Allow;
@@ -10,6 +10,10 @@ pub enum Severity {
     Warn,
     Error,
 }
+
+/// What is no matter of a screen half way through a move: a name or a letter it lacks, or
+/// words left over.
+const LASTING: [&str; 3] = ["UNLABELLED", "MISSING_GLYPH", "PLACEHOLDER"];
 
 /// One fault, over every screen that showed it.
 #[derive(Debug)]
@@ -33,23 +37,24 @@ pub struct Faults {
 
 impl Faults {
     /// Adds the flags of a saved scene, save the ones the file allows and the notes. Whether
-    /// one of them fails `screen`. A screen still moving may be halfway through a fade, so
-    /// there an error counts as a warning.
+    /// one of them fails `screen`. A screen still moving may be halfway through a fade or a
+    /// slide, so there an error that will pass with it counts as a warning, and says so.
     pub fn add(&mut self, screen: &str, scene: &Value, allow: &[Allow]) -> bool {
         let settled = scene["settled"] != false;
         let mut seen: Vec<(String, Severity, String, usize)> = Vec::new();
         for flag in scene["flags"].as_array().into_iter().flatten() {
             let [kind, detail] = ["kind", "detail"].map(|k| flag[k].as_str().unwrap_or_default());
-            let severity = match flag["severity"].as_str() {
-                Some("error") if settled => Severity::Error,
-                Some("error" | "warn") => Severity::Warn,
+            let (severity, why) = match flag["severity"].as_str() {
+                Some("error") if settled || LASTING.contains(&kind) => (Severity::Error, ""),
+                Some("error") => (Severity::Warn, ", an error but for a screen still moving"),
+                Some("warn") => (Severity::Warn, ""),
                 _ => continue,
             };
             if self.lets_pass(kind, detail, allow) {
                 continue;
             }
             let cause = cause(kind, detail, &refs(flag));
-            let line = format!("{kind} {detail}");
+            let line = format!("{kind} {detail}{why}");
             match seen.iter_mut().find(|(c, ..)| *c == cause) {
                 Some((_, worst, _, count)) => {
                     *worst = severity.max(*worst);
@@ -99,7 +104,7 @@ impl Faults {
     }
 
     fn lets_pass(&mut self, kind: &str, detail: &str, allow: &[Allow]) -> bool {
-        let lets = |a: &Allow| a.kind == kind && holds_words(detail, &a.words);
+        let lets = |a: &Allow| a.kind == kind && holds_whole_words(detail, &a.words);
         let hits: Vec<usize> = (0..allow.len()).filter(|i| lets(&allow[*i])).collect();
         self.used.extend(&hits);
         !hits.is_empty()
@@ -256,6 +261,7 @@ mod tests {
             allow("LOW_CONTRAST", "V0.1"),
             allow("CUT", ""),
             allow("LOW_CONTRAST", "Rent"),
+            allow("LOW_CONTRAST", "Tot"),
         ];
         assert!(faults.add("mac", &scene(true, &flags), &allowed));
         assert_eq!(
@@ -264,6 +270,7 @@ mod tests {
                 "error LOW_CONTRAST \"Total\" 1.5:1, floor 4.5 · mac",
                 "note  allow \"CUT\" let nothing pass",
                 "note  allow \"LOW_CONTRAST Rent\" let nothing pass",
+                "note  allow \"LOW_CONTRAST Tot\" let nothing pass",
             ]
         );
         let mut all = Faults::default();
@@ -280,7 +287,11 @@ mod tests {
         assert_eq!(faults.count(), 0);
         let error = [("error", "LOW_CONTRAST", "\"Fading\" 1.5:1, floor 4.5", "w1")];
         assert!(!faults.add("mac", &scene(false, &error), &[]));
-        assert!(faults.lines(1, &[])[0].starts_with("warn  LOW_CONTRAST"));
+        let said = &faults.lines(1, &[])[0];
+        assert!(said.starts_with("warn  LOW_CONTRAST"), "{said}");
+        assert!(said.contains("a screen still moving · mac"), "{said}");
+        let nameless = [("error", "UNLABELLED", "clickable w1 has no name", "w1")];
+        assert!(faults.add("mac", &scene(false, &nameless), &[]), "no fade");
     }
 
     #[test]

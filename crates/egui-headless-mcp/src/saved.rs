@@ -82,6 +82,8 @@ struct Look {
 pub struct Saved {
     program: Program,
     pub screens: Vec<Screen>,
+    /// A line for each step that no screen runs.
+    pub idle: Vec<String>,
     pub allow: Vec<Allow>,
 }
 
@@ -129,17 +131,20 @@ impl Saved {
         for (i, step) in file.steps.iter().enumerate() {
             check_step(step, &looks).map_err(|why| at_step(i, &why))?;
         }
+        let runs = |s: &Written| looks.iter().any(|l| l.runs(s));
+        let idle = file.steps.iter().enumerate().filter(|(_, s)| !runs(s));
+        let idle = idle
+            .map(|(i, s)| format!("step {} {} is for no screen here", i + 1, s.words()))
+            .collect();
         let steps: Vec<Written> = file.steps.into_iter().map(|s| s.based(folder)).collect();
         let screens = looks
             .into_iter()
             .map(|look| Screen::new(look, &steps))
             .collect::<Result<_, _>>()?;
         Ok(Self {
-            program: Program {
-                cwd: file.app.cwd.map(|cwd| folder.join(cwd)),
-                ..file.app
-            },
+            program: file.app.based(folder),
             screens,
+            idle,
             allow: file
                 .allow
                 .iter()
@@ -174,13 +179,37 @@ impl Saved {
     }
 }
 
+impl Program {
+    /// The program with its folder found from `folder`, and its own path from there on. A
+    /// bare name, like `cargo`, is looked up as a shell does.
+    fn based(self, folder: &Path) -> Self {
+        let cwd = self.cwd.map(|cwd| folder.join(cwd));
+        let is_path = Path::new(&self.command).components().count() > 1;
+        let command = match is_path {
+            true => {
+                let from = cwd.as_deref().unwrap_or(folder);
+                from.join(&self.command).display().to_string()
+            }
+            false => self.command,
+        };
+        Self {
+            command,
+            cwd,
+            ..self
+        }
+    }
+}
+
 impl Screen {
     fn new(look: Look, steps: &[Written]) -> Result<Self, String> {
         let on = steps.iter().enumerate().filter(|(_, s)| look.runs(s));
         let acts = on
             .map(|(i, step)| act(i + 1, step, &look).map_err(|why| at_step(i, &why)))
-            .collect::<Result<_, _>>()?;
-        Ok(Self { look, acts })
+            .collect::<Result<Vec<_>, _>>()?;
+        match acts.is_empty() {
+            true => Err(format!("screen {:?} has no step to run", look.name)),
+            false => Ok(Self { look, acts }),
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -303,6 +332,13 @@ fn look(given: Value) -> Result<Look, String> {
         return known.into_iter().find(|l| l.name == name).ok_or(unknown);
     }
     let d: Described = serde_json::from_value(given).map_err(|e| format!("a screen: {e}"))?;
+    let fits = |side: &u32| (1..=16_384).contains(side);
+    if d.size.is_some_and(|size| !size.iter().all(fits)) {
+        return Err(format!("screen {:?}: a side is 1 to 16384 points", d.name));
+    }
+    if d.scale.is_some_and(|scale| !(0.25..=8.0).contains(&scale)) {
+        return Err(format!("screen {:?}: scale is 0.25 to 8", d.name));
+    }
     Ok(Look {
         name: d.name,
         surface: d.surface.into(),
@@ -318,6 +354,10 @@ fn check_step(step: &Written, looks: &[Look]) -> Result<(), String> {
     let words = |key: &str| step.args.get(key).is_some_and(Value::is_string);
     if holds("ref") || words("from") || words("to") {
         return Err("a ref changes from run to run; give the control's name".into());
+    }
+    let name = step.args.get("name").and_then(Value::as_str);
+    if name.is_some_and(|name| name.trim().is_empty()) {
+        return Err("name is empty".into());
     }
     if let Some(key) = ["app", "observe"].into_iter().find(|k| holds(k)) {
         return Err(format!("a saved step takes no {key}"));
@@ -380,6 +420,9 @@ fn reveal_step(step: &Written) -> Result<Request, String> {
         return Err(format!("reveal takes no {stray}; it takes name, role"));
     }
     let name = words("name").ok_or("reveal takes the name of a control")?;
+    if step.args.contains_key("role") && words("role").is_none() {
+        return Err("role is a word, like button".into());
+    }
     Ok(Request::Reveal {
         name,
         role: words("role"),
@@ -592,6 +635,22 @@ mod tests {
     }
 
     #[test]
+    fn a_program_given_by_its_path_starts_at_the_apps_folder_or_the_files() {
+        let command = |app: Value| {
+            let test = json!({ "app": app, "screens": ["mac"], "steps": [{ "tool": "ui_press_key", "key": "A" }] });
+            let saved = parse(&test).expect("a test");
+            saved.spec(&saved.screens[0], "/s").command
+        };
+        assert_eq!(command(json!({ "command": "cargo" })), "cargo");
+        assert_eq!(command(json!({ "command": "bin/todo" })), "/tests/bin/todo");
+        assert_eq!(
+            command(json!({ "command": "bin/todo", "cwd": ".." })),
+            "/tests/../bin/todo"
+        );
+        assert_eq!(command(json!({ "command": "/bin/todo" })), "/bin/todo");
+    }
+
+    #[test]
     fn a_click_is_a_tap_to_a_finger_and_a_hold_a_right_click_to_a_mouse() {
         let all = json!(["mac", "windows", "phone", "tablet"]);
         let ops = |step: Value| -> Vec<String> { sent(all.clone(), step).iter().map(op).collect() };
@@ -620,17 +679,30 @@ mod tests {
         assert!(on("mac", pinch).contains("takes a finger"));
         let mut for_mac = hover;
         for_mac["only"] = json!(["mac"]);
-        assert_eq!(sent(json!(["mac", "phone"]), for_mac).len(), 1);
+        assert_eq!(sent(json!(["mac"]), for_mac).len(), 1);
     }
 
     #[test]
     fn only_takes_a_screens_name_or_its_surface() {
         let step = |only: Value| json!({ "tool": "ui_press_key", "key": "A", "only": only });
         let screens = json!(["mac", "mac-light", "phone"]);
-        assert_eq!(sent(screens.clone(), step(json!(["mac"]))).len(), 2);
-        assert_eq!(sent(screens.clone(), step(json!(["mac-light"]))).len(), 1);
-        // A surface with no screen here is no mistake: the file may run on fewer today.
-        assert_eq!(sent(screens.clone(), step(json!(["tablet"]))).len(), 0);
+        let ran = |only: Value| {
+            let steps = json!([step(json!([])), step(only)]);
+            let saved = parse(&file(screens.clone(), steps)).expect("a test");
+            saved.screens.iter().filter(|s| s.acts.len() == 2).count()
+        };
+        assert_eq!(ran(json!(["mac"])), 2);
+        assert_eq!(ran(json!(["mac-light"])), 1);
+        // A surface with no screen here is no mistake, as the file may run on fewer today, but
+        // it is said; a screen left with nothing to do is one.
+        let steps = json!([step(json!([])), step(json!(["tablet"]))]);
+        let saved = parse(&file(screens.clone(), steps)).expect("a test");
+        assert_eq!(
+            saved.idle,
+            ["step 2 ui_press_key \"A\" is for no screen here"]
+        );
+        let said = why(&file(screens.clone(), json!([step(json!(["mac"]))])));
+        assert_eq!(said, "screen \"phone\" has no step to run");
         let said = why(&file(screens, json!([step(json!(["mca"]))])));
         assert!(said.contains("only names \"mca\""), "{said}");
     }
@@ -711,6 +783,35 @@ mod tests {
                     json!([{ "tool": "ui_click", "name": "Add", "observe": "none" }]),
                 ),
                 "takes no observe",
+            ),
+            (
+                file(mac.clone(), json!([{ "tool": "ui_click", "name": " " }])),
+                "name is empty",
+            ),
+            (
+                file(mac.clone(), json!([{ "tool": "ui_wait_for", "text": "" }])),
+                "text is empty",
+            ),
+            (
+                file(
+                    mac.clone(),
+                    json!([{ "tool": "reveal", "name": "A", "role": 7 }]),
+                ),
+                "role is a word",
+            ),
+            (
+                file(
+                    json!([{ "name": "a", "surface": "mac", "size": [0, 9] }]),
+                    json!([key]),
+                ),
+                "a side is 1 to 16384",
+            ),
+            (
+                file(
+                    json!([{ "name": "a", "surface": "mac", "scale": -2 }]),
+                    json!([key]),
+                ),
+                "scale is 0.25 to 8",
             ),
         ] {
             let said = why(&test);
