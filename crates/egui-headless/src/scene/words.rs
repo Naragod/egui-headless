@@ -64,54 +64,10 @@ pub(crate) fn has_words(text: &str) -> bool {
     !fold(text).is_empty()
 }
 
-/// [`holds_words`], and not by cutting a longer number: "12 open" does not hold "2 open".
-pub(crate) fn holds_whole(hay: &str, needle: &str) -> bool {
-    holds_uncut(hay, needle, cuts_a_number)
-}
-
-/// [`holds_whole`], and not by cutting a longer word: "Notes" does not hold "No".
-pub(super) fn holds_whole_words(hay: &str, needle: &str) -> bool {
-    holds_uncut(hay, needle, |before, needle, after| {
-        cuts_a_number(before, needle, after) || cuts_a_word(before, needle, after)
-    })
-}
-
-/// `hay` holds `needle` in a place that `cuts` nothing, given the words before it, it, and
-/// the words after it.
-fn holds_uncut(hay: &str, needle: &str, cuts: impl Fn(&str, &str, &str) -> bool) -> bool {
-    let (hay, needle) = (fold(hay), fold(needle));
-    hay.match_indices(&needle)
-        .any(|(at, _)| !cuts(&hay[..at], &needle, &hay[at + needle.len()..]))
-}
-
-/// `needle` starts or ends between two letters or digits.
-fn cuts_a_word(before: &str, needle: &str, after: &str) -> bool {
-    let joined = |left: &str, right: &str| {
-        left.ends_with(char::is_alphanumeric) && right.starts_with(char::is_alphanumeric)
-    };
-    joined(before, needle) || joined(needle, after)
-}
-
-/// `needle` starts or ends inside a number that runs on into the words before or after it.
-fn cuts_a_number(before: &str, needle: &str, after: &str) -> bool {
-    let starts = needle.starts_with(char::is_numeric) && begins_with_number(before.chars().rev());
-    let ends = needle.ends_with(char::is_numeric) && begins_with_number(after.chars());
-    starts || ends
-}
-
-/// The first character is a digit, or a decimal or thousands mark with a digit past it.
-fn begins_with_number(mut chars: impl Iterator<Item = char>) -> bool {
-    let first = match chars.next() {
-        Some('.' | ',') => chars.next(),
-        first => first,
-    };
-    first.is_some_and(char::is_numeric)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::holds_words;
+    use crate::text::{holds_whole, holds_whole_words, holds_words};
 
     #[test]
     fn a_number_is_held_whole_or_not_at_all() {

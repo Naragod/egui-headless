@@ -1,10 +1,10 @@
 //! Which control a name means, and what to say when it means none or several. Pure.
 
 use super::cover::is_control;
-use super::words::{holds_whole_words, same_words, words};
+use super::words::{same_words, words};
 use super::write::{at_a_glance, shown_words, states};
 use super::{Scene, Widget};
-use crate::text::holds_words;
+use crate::text::{holds_whole_words, holds_words};
 use ahash::AHashSet as HashSet;
 
 /// The most widgets a refusal lists of several with one name.

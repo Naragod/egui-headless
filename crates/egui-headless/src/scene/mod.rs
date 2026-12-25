@@ -25,6 +25,7 @@ mod viewports;
 mod words;
 mod write;
 
+pub(crate) use crate::text::holds_whole;
 pub use crate::text::holds_words;
 pub use capture::{
     FrameCapture, GlyphCheck, paint_layers, scroll_areas, track_layers, widget_rects,
@@ -40,7 +41,6 @@ pub use refs::{RefBook, refs_in};
 pub(crate) use scrolled::{ScrollPlace, Scrolled, scroll_places, scrolled, set_scroll};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub(crate) use words::has_words;
-pub(crate) use words::holds_whole;
 pub use write::{at_a_glance, find, find_with, focus_line, write};
 pub(crate) use write::{called, find_whole, none_holds, unlaid_rows};
 
