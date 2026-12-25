@@ -1,15 +1,17 @@
 //! The whole scene as JSON, for a script to read: what the text formats tell, hidden widgets
 //! and whole words included, with boxes to a hundredth of a point.
 
+use super::scrolled::pair;
 use super::write::states;
-use super::{Cover, Flag, Scene, Viewport, Widget};
+use super::{Cover, Flag, Scene, ScrollPlace, Viewport, Widget};
 use egui::Rect;
 use serde_json::{Value, json};
 
 /// Counts up when a field changes its meaning. A new field leaves it as it is.
 const FORMAT: u32 = 1;
 
-pub fn json(s: &Scene) -> Value {
+/// `places` tells how far each list is scrolled, when egui told.
+pub(crate) fn json(s: &Scene, places: &[ScrollPlace]) -> Value {
     json!({
         "format": FORMAT,
         "scene": s.header.number,
@@ -18,7 +20,7 @@ pub fn json(s: &Scene) -> Value {
         "scale": round(s.pixels_per_point),
         "zoom": round(s.header.zoom.unwrap_or(1.0)),
         "widgets": s.widgets.iter().map(|w| widget(s, w)).collect::<Vec<_>>(),
-        "lists": s.viewports.iter().map(list).collect::<Vec<_>>(),
+        "lists": s.viewports.iter().map(|v| list(v, places)).collect::<Vec<_>>(),
         "flags": s.flags.iter().map(flag).collect::<Vec<_>>(),
         "covers": s.covers.iter().map(cover).collect::<Vec<_>>(),
     })
@@ -49,12 +51,15 @@ fn part((text, x1, x2): &(String, f32, f32)) -> Value {
     json!({ "text": text, "x": [round(*x1), round(*x2)] })
 }
 
-fn list(v: &Viewport) -> Value {
+fn list(v: &Viewport, places: &[ScrollPlace]) -> Value {
+    let place = places.iter().find(|p| p.is(v));
     json!({
         "rect": rect(v.rect),
         "content": rect(v.content),
         "vertical": v.vertical,
         "horizontal": v.horizontal,
+        "past": place.map(|p| pair(p.past())),
+        "to_go": place.map(|p| pair(p.to_go())),
         "in": v.container,
     })
 }
@@ -68,11 +73,11 @@ fn cover(c: &Cover) -> Value {
 }
 
 /// A box as `[x, y, width, height]`, the way a `region` is given.
-pub(crate) fn rect(r: Rect) -> [f64; 4] {
+pub(super) fn rect(r: Rect) -> [f64; 4] {
     [r.min.x, r.min.y, r.width(), r.height()].map(round)
 }
 
 /// To a hundredth, so a box prints as `55.2` and not as the nearest `f32`, `55.20000076`.
-pub(crate) fn round(v: f32) -> f64 {
+pub(super) fn round(v: f32) -> f64 {
     (f64::from(v) * 100.0).round() / 100.0 + 0.0
 }

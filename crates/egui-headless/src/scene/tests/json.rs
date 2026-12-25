@@ -22,7 +22,7 @@ fn json_holds_every_widget_with_its_words_box_and_states() {
             }
         });
     });
-    let all = json(&s);
+    let all = json(&s, &[]);
     let widgets = all["widgets"].as_array().expect("widgets");
     assert_eq!(widgets.len(), s.widgets.len());
     for (got, w) in widgets.iter().zip(&s.widgets) {
@@ -51,7 +51,7 @@ fn json_holds_every_widget_with_its_words_box_and_states() {
 #[test]
 fn json_boxes_are_as_region_takes_them_and_print_short() {
     let s = scene(|ui| put_label(ui, at(20.0, 30.1, 90.0, 22.0), Label::new("Here")));
-    let all = json(&s);
+    let all = json(&s, &[]);
     let got = &entry(&all, "Here")["rect"];
     let w = named(&s, "Here").rect;
     let near = |i: usize, v: f32| (got[i].as_f64().expect("a number") - f64::from(v)).abs() < 0.006;
@@ -63,7 +63,7 @@ fn json_boxes_are_as_region_takes_them_and_print_short() {
 #[test]
 fn json_tells_cut_words_from_whole_ones_and_ties_a_flag_to_its_widget() {
     let s = truncated(90.0);
-    let all = json(&s);
+    let all = json(&s, &[]);
     let cut = entry(&all, "Saint-Hubert Rôtisserie Express Plateau");
     let drawn = cut["drawn"].as_str().expect("the words drawn");
     assert!(drawn.ends_with('…'), "{drawn}");
@@ -73,5 +73,5 @@ fn json_tells_cut_words_from_whole_ones_and_ties_a_flag_to_its_widget() {
     assert_eq!(flag["kind"], s.flags[0].kind);
     assert_eq!(flag["detail"], s.flags[0].detail);
     assert_eq!(flag["refs"][0], cut["ref"]);
-    assert!(json(&truncated(380.0))["widgets"][0]["drawn"].is_null());
+    assert!(json(&truncated(380.0), &[])["widgets"][0]["drawn"].is_null());
 }

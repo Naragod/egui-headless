@@ -18,7 +18,8 @@ runner = ["dep:egui", "dep:eframe", "dep:egui_kittest", "dep:egui-wgpu", "dep:po
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-egui = { workspace = true, optional = true }
+# `serde` alone tells how far a scroll area can go; it saves nothing to disk.
+egui = { workspace = true, optional = true, features = ["serde"] }
 eframe = { workspace = true, optional = true }
 egui_kittest = { workspace = true, optional = true }
 # Both already in egui_kittest's tree; they build its renderer with an error to return, not a panic.
@@ -77,6 +78,10 @@ required-features = ["runner"]
 
 [[test]]
 name = "names"
+required-features = ["runner"]
+
+[[test]]
+name = "scrolls"
 required-features = ["runner"]
 
 [[test]]

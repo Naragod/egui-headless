@@ -28,7 +28,7 @@ pub(super) struct Handover {
 }
 
 impl<A: eframe::App> Runner<A> {
-    /// The refs a reply prints, less the strangers it refused: a refusal repeats the agent's
+    /// The refs a reply prints or saves, less the strangers it refused: a refusal repeats the agent's
     /// own ref back and shows nothing of the screen it came from.
     pub(super) fn printed_in(&self, reply: &Reply) -> Vec<String> {
         let refused = |r: &str| {
@@ -38,6 +38,7 @@ impl<A: eframe::App> Runner<A> {
         scene::refs_in(&reply.text)
             .filter(|r| !refused(r))
             .map(str::to_owned)
+            .chain(self.turn.saved.iter().cloned())
             .collect()
     }
 

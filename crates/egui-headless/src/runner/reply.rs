@@ -1,7 +1,7 @@
 //! Replies: their words and data, and notes put around them. Pure.
 
-use crate::protocol::{ErrorKind, Reply, Target};
-use crate::scene::Scene;
+use crate::protocol::{ErrorKind, Observe, Reply, Target};
+use crate::scene::{Scene, Scrolled};
 use serde_json::json;
 
 /// A target as a reply names it: its ref, or its point.
@@ -65,6 +65,17 @@ pub(super) fn with_notes(reply: Reply, notes: impl IntoIterator<Item = impl AsRe
 /// A reply with lines after its text.
 pub(super) fn with_tail(mut reply: Reply, lines: &str) -> Reply {
     reply.text = format!("{}\n{lines}", reply.text.trim_end());
+    reply
+}
+
+/// A scroll's reply with what it moved, in its data and its words: on the status line, or
+/// after a diff or a scene.
+pub(super) fn with_scrolled(reply: Reply, observe: Observe, what: &Scrolled) -> Reply {
+    let mut reply = with_data(reply, what.data());
+    if observe != Observe::None {
+        return with_tail(reply, &what.line());
+    }
+    reply.text = format!("{} · {}", reply.text.trim_end(), what.line());
     reply
 }
 

@@ -2,7 +2,7 @@
 
 use super::{Cover, PointerLayers, TooltipLayer, pointer_layers, tooltip_layers};
 use egui::epaint::ClippedShape;
-use egui::{Color32, FontFamily, Pos2, Rect, Vec2};
+use egui::{Color32, FontFamily, Pos2, Rect, Vec2, scroll_area};
 use std::sync::Arc;
 
 /// Asks the app's fonts whether they hold a character. egui draws a box for one they lack,
@@ -138,6 +138,14 @@ pub fn widget_rects(ctx: &egui::Context) -> Vec<egui::WidgetRect> {
 /// marks where it starts under its own id and keeps its offset in memory under that id. Call
 /// it after `Context::run_ui` returns and outside any `Context` closure.
 pub fn scroll_areas(ctx: &egui::Context) -> Vec<(egui::Pos2, Vec2)> {
+    let states = scroll_states(ctx).into_iter();
+    states
+        .map(|(_, at, state)| (at, state.unclamped_offset()))
+        .collect()
+}
+
+/// The id, start, and state of each scroll area of the pass that just ended.
+pub(super) fn scroll_states(ctx: &egui::Context) -> Vec<(egui::Id, Pos2, scroll_area::State)> {
     let used: Vec<(egui::Id, egui::Pos2)> = ctx.viewport(|v| {
         v.prev_pass
             .used_ids
@@ -147,10 +155,7 @@ pub fn scroll_areas(ctx: &egui::Context) -> Vec<(egui::Pos2, Vec2)> {
     });
     ctx.data_mut(|d| {
         used.into_iter()
-            .filter_map(|(id, at)| {
-                let state = d.get_persisted::<egui::scroll_area::State>(id)?;
-                Some((at, state.unclamped_offset()))
-            })
+            .filter_map(|(id, at)| Some((id, at, d.get_persisted(id)?)))
             .collect()
     })
 }

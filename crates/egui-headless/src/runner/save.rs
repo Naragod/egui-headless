@@ -13,10 +13,11 @@ impl<A: eframe::App> Runner<A> {
     pub(super) fn save_scene(&mut self, id: u64, path: &str, max_ms: u64) -> Result<Reply, Reply> {
         let settled = self.settle(max_ms);
         let s = self.numbered(settled);
+        let places = scene::scroll_places(&self.ctx).unwrap_or_default();
         to_file(id, path, |file| {
-            std::fs::write(file, scene::json(&s).to_string())
+            std::fs::write(file, scene::json(&s, &places).to_string())
         })?;
-        self.note_printed(s.widgets.iter().map(|w| w.r#ref.clone()).collect());
+        self.turn.saved = s.widgets.iter().map(|w| w.r#ref.clone()).collect();
         let text = format!("saved {path} · {} · {}", status_words(&s), counts(&s));
         Ok(with_data(read_reply(id, text, &s), json!({ "path": path })))
     }

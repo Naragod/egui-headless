@@ -34,7 +34,7 @@ use picture::renderer;
 use reads::{Handover, Seen, tooltip_places};
 use reply::{
     bad_request, read_reply, refusal, status, target_words, with_note, with_notes, with_result,
-    with_tail,
+    with_scrolled, with_tail,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -131,6 +131,8 @@ struct Turn {
     looked: bool,
     /// The ref of the control the request's name means.
     named: Option<String>,
+    /// Refs the request wrote to a file, which its reply hands over as if it printed them.
+    saved: Vec<String>,
     /// What the reply has to say of how the act was sent.
     notes: Vec<String>,
 }
@@ -259,10 +261,25 @@ impl<A: eframe::App> Runner<A> {
         }
         let request = self.by_ref(id, request)?;
         let sent = sent::act(&request);
+        let scrolls = match &request {
+            Request::Scroll { observe, .. } | Request::Swipe { observe, .. } => Some(*observe),
+            _ => None,
+        };
+        let before = scrolls.and_then(|_| scene::scroll_places(&self.ctx));
         let reply = self.handle(id, request)?;
-        Ok(match &sent {
+        let reply = match &sent {
             Some(sent) => self.told(reply, sent),
             None => reply,
+        };
+        let after = before
+            .as_ref()
+            .and_then(|_| scene::scroll_places(&self.ctx));
+        Ok(match (scrolls, before, after) {
+            (Some(observe), Some(before), Some(after)) => {
+                let what = scene::scrolled(&before, &after, &self.latest);
+                with_scrolled(reply, observe, &what)
+            }
+            _ => reply,
         })
     }
 
