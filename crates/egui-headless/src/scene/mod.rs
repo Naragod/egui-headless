@@ -100,6 +100,8 @@ pub struct Widget {
     /// take a click though they are no control.
     pub takes_click: bool,
     /// Every run of its words is faded under a live hover, as [`TextRun::faded`] says.
+    /// Its words are read off its paint alone: a screen reader hears no name.
+    pub unspoken: bool,
     pub faded: bool,
     /// The runs of words a control draws, left to right, when it draws two or more, like a
     /// row that is one button: each run's words and its left and right edges.
@@ -376,6 +378,7 @@ impl Widget {
             parts: Vec::new(),
         }
     }
+            unspoken: false,
 
     fn is_window(&self) -> bool {
         matches!(self.role.as_str(), "window" | "dialog")

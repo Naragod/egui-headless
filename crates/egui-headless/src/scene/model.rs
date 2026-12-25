@@ -329,6 +329,7 @@ fn name_from_paint(widgets: &mut [Widget], texts: &mut [TextRun]) {
                 .map(|i| texts[*i].text.trim())
                 .collect::<Vec<_>>()
                 .join(" ");
+            w.unspoken = true;
         }
         if paints_apart(w, runs.len()) {
             continue;

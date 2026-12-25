@@ -33,6 +33,7 @@ pub fn all(
     out.extend(low_contrast(s));
     out.extend(offscreen(s));
     out.extend(unlabelled(s));
+    out.extend(unspoken(s));
     out.extend(missing_glyph(s));
     out.extend(align::misaligned(s));
     out.extend(covered(s, &page_shares(s)));
@@ -419,6 +420,27 @@ fn unlabelled(s: &Scene) -> Vec<Flag> {
 
 fn missing_glyph(s: &Scene) -> Vec<Flag> {
     visible_texts(s)
+/// A control that paints its words and tells a screen reader none: the page looks whole, and
+/// someone who listens to it hears a control with no name.
+fn unspoken(s: &Scene) -> Vec<Flag> {
+    s.widgets
+        .iter()
+        .filter(|w| w.unspoken && w.clickable && !w.hidden && !w.unpainted && !w.is_disabled())
+        .map(|w| {
+            let who = format!("{} \"{}\"", w.r#ref, words(&w.name));
+            let what = "words painted, with no name for a screen reader";
+            let refs = vec![w.r#ref.clone()];
+            flag(
+                Severity::Note,
+                Kind::Unlabelled,
+                format!("{who} {what}"),
+                refs,
+            )
+            .folding(what, who)
+        })
+        .collect()
+}
+
         .filter(|t| !t.missing.is_empty())
         .map(|t| {
             let chars: Vec<String> = t
