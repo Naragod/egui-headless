@@ -2,8 +2,8 @@
 
 use super::json::{rect, round};
 use super::words::words;
-use super::{Scene, Viewport};
-use egui::{Pos2, Rect, Vec2, scroll_area};
+use super::{Scene, Viewport, pointer_layers};
+use egui::{Pos2, Rect, Vec2, WidgetRect, scroll_area};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -13,15 +13,21 @@ const LEAST: f32 = 0.5;
 const NAMED: usize = 5;
 
 /// How a scroll area stands.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ScrollPlace {
-    pub id: u64,
+    pub id: egui::Id,
     /// The box it shows its content through, whether or not all of it is in view.
     pub area: Rect,
     /// How far it is scrolled.
     pub offset: Vec2,
     /// The farthest it scrolls; zero or less along an axis with no room.
     pub most: Vec2,
+    /// The ids of the scroll areas it sits in.
+    pub within: Vec<egui::Id>,
+    /// Some of it is in view.
+    pub shows: bool,
+    /// The wheel can turn it: it is enabled, and no modal lies over it.
+    pub turns: bool,
 }
 
 /// What egui saves of a scroll area's state and tells no other way.
@@ -42,19 +48,73 @@ pub(crate) fn scroll_places(ctx: &egui::Context) -> Option<Vec<ScrollPlace>> {
         let (at, other) = (a.area.min, b.area.min);
         at.y.total_cmp(&other.y)
             .then(at.x.total_cmp(&other.x))
-            .then(a.id.cmp(&b.id))
+            .then(a.id.value().cmp(&b.id.value()))
     });
+    let bars: Vec<Option<WidgetRect>> = places.iter().map(|p| bar(ctx, p.id)).collect();
+    let within: Vec<Vec<egui::Id>> = places
+        .iter()
+        .zip(&bars)
+        .map(|(p, bar)| holders(ctx, (p, bar.as_ref()), &places, &bars))
+        .collect();
+    let pointer = pointer_layers(ctx);
+    for ((p, bar), within) in places.iter_mut().zip(bars).zip(within) {
+        p.within = within;
+        p.shows = bar.is_none_or(|b| b.interact_rect.is_positive());
+        p.turns = bar.is_none_or(|b| b.enabled && pointer.modal_over(b.layer_id).is_none());
+    }
     Some(places)
 }
 
 fn place(id: egui::Id, state: &scroll_area::State) -> Option<ScrollPlace> {
     let saved: Saved = serde_json::from_value(serde_json::to_value(state).ok()?).ok()?;
     Some(ScrollPlace {
-        id: id.value(),
+        id,
         area: saved.interact_rect,
         offset: state.unclamped_offset(),
         most: saved.max_offset,
+        within: Vec::new(),
+        shows: true,
+        turns: true,
     })
+}
+
+fn widget(ctx: &egui::Context, id: egui::Id) -> Option<WidgetRect> {
+    ctx.viewport(|v| v.prev_pass.widgets.get(id).copied())
+}
+
+/// A scroll bar of the area, when it draws one. egui names a bar after its area and its axis,
+/// and puts it in the `Ui` the area sits in, which no other box of the area tells.
+fn bar(ctx: &egui::Context, area: egui::Id) -> Option<WidgetRect> {
+    [1_usize, 0]
+        .iter()
+        .find_map(|axis| widget(ctx, area.with(axis)))
+}
+
+/// The ids of the scroll areas `p` sits in. Its bar tells the `Ui`s around it, and one of
+/// them is a holder's content: it sits beside the holder's own bar and shows in the holder's
+/// box. With no bar to tell, a holder is one whose content box spans `p`.
+fn holders(
+    ctx: &egui::Context,
+    (p, bar): (&ScrollPlace, Option<&WidgetRect>),
+    all: &[ScrollPlace],
+    bars: &[Option<WidgetRect>],
+) -> Vec<egui::Id> {
+    let above = |w: &WidgetRect| widget(ctx, w.parent_id).filter(|up| up.id != w.id);
+    let around: Vec<WidgetRect> = std::iter::successors(bar.and_then(above), above)
+        .take_while(|up| bar.is_some_and(|b| b.layer_id == up.layer_id))
+        .collect();
+    let holds = |(h, its): &(&ScrollPlace, &Option<WidgetRect>)| match (bar, its) {
+        (Some(_), Some(its)) => around
+            .iter()
+            .any(|up| up.parent_id == its.parent_id && h.shows_in_it(up.interact_rect)),
+        _ => h.content().expand(1.0).contains_rect(p.area),
+    };
+    all.iter()
+        .zip(bars)
+        .filter(|(h, _)| h.id != p.id && h.scrolls_at_all())
+        .filter(holds)
+        .map(|(h, _)| h.id)
+        .collect()
 }
 
 impl ScrollPlace {
@@ -62,13 +122,27 @@ impl ScrollPlace {
         self.most[axis] >= LEAST
     }
 
+    fn scrolls_at_all(&self) -> bool {
+        self.scrolls(0) || self.scrolls(1)
+    }
+
+    /// Whether `part` lies in its box along each axis it scrolls: it clips no other.
+    fn shows_in_it(&self, part: Rect) -> bool {
+        let area = self.area.expand(1.0);
+        let fits = |axis: usize| {
+            !self.scrolls(axis)
+                || (area.min[axis] <= part.min[axis] && part.max[axis] <= area.max[axis])
+        };
+        fits(0) && fits(1)
+    }
+
     /// How much lies above it and to its left.
-    pub(super) fn past(self) -> Vec2 {
+    pub(super) fn past(&self) -> Vec2 {
         self.offset.clamp(Vec2::ZERO, self.most.max(Vec2::ZERO))
     }
 
     /// How much lies below it and to its right.
-    pub(super) fn to_go(self) -> Vec2 {
+    pub(super) fn to_go(&self) -> Vec2 {
         self.most.max(Vec2::ZERO) - self.past()
     }
 
@@ -78,21 +152,28 @@ impl ScrollPlace {
         Rect::from_min_size(self.area.min - self.offset, size)
     }
 
-    /// Whether `v` is this area as the scene found it: it shows inside this one's box, and its
-    /// content is as long along each axis this one scrolls.
-    pub(super) fn is(&self, v: &Viewport) -> bool {
+    /// Whether `v` may be this area as the scene found it: it shows inside this one's box, and
+    /// its content is as long along each axis this one scrolls.
+    fn is(&self, v: &Viewport) -> bool {
         let content = self.content().size();
         let as_long = |axis: usize| {
             !self.scrolls(axis) || (v.content.size()[axis] - content[axis]).abs() < 2.0
         };
-        self.area.expand(1.0).contains_rect(v.rect) && as_long(0) && as_long(1)
+        self.scrolls_at_all()
+            && self.area.expand(1.0).contains_rect(v.rect)
+            && as_long(0)
+            && as_long(1)
+    }
+
+    /// The one of `places` that `v` is; of those that fit alike, the smallest, for a list lies
+    /// in the box of the list around it too.
+    pub(super) fn of<'a>(v: &Viewport, places: &'a [Self]) -> Option<&'a Self> {
+        let fit = places.iter().filter(|p| p.is(v));
+        fit.min_by(|a, b| a.area.area().total_cmp(&b.area.area()))
     }
 
     /// Its box in the scene; of lists that fit alike, the one that shows most.
     fn view<'a>(&self, s: &'a Scene) -> Option<&'a Viewport> {
-        if !self.scrolls(0) && !self.scrolls(1) {
-            return None;
-        }
         let fit = s.viewports.iter().filter(|v| self.is(v));
         fit.max_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
     }
@@ -112,13 +193,6 @@ impl ScrollPlace {
         }
         shown
     }
-
-    /// The scroll areas that may hold this one: it lies in their content.
-    fn holders<'a>(&'a self, all: &'a [Self]) -> impl Iterator<Item = &'a Self> {
-        all.iter()
-            .filter(|h| h.id != self.id && h.content().expand(1.0).contains_rect(self.area))
-            .filter(|h| h.scrolls(0) || h.scrolls(1))
-    }
 }
 
 /// What moved between two looks at one screen's scroll areas.
@@ -130,8 +204,8 @@ pub(crate) struct Scrolled {
 struct List {
     now: ScrollPlace,
     moved: Vec2,
-    /// The part of it in view; empty when none is.
-    shown: Rect,
+    /// The part of it in view.
+    shown: Option<Rect>,
     /// The window it sits in, when that has a name.
     container: String,
     /// How much of its end lies past the window's, where no scroll can bring it.
@@ -144,19 +218,22 @@ pub(crate) fn scrolled(before: &[ScrollPlace], after: &[ScrollPlace], s: &Scene)
     let list = |now: &ScrollPlace| {
         let was = before.iter().find(|b| b.id == now.id);
         let view = now.view(s);
-        let held = now
-            .holders(after)
+        let held = after
+            .iter()
+            .filter(|h| now.within.contains(&h.id))
             .fold(now.area.intersect(screen), |shown, h| {
                 shown.intersect(h.area)
             });
-        let lost = match now.holders(after).next() {
-            Some(_) => Vec2::ZERO,
-            None => (now.area.max - screen.max).max(Vec2::ZERO),
+        let lost = match now.within.is_empty() {
+            true => (now.area.max - screen.max).max(Vec2::ZERO),
+            false => Vec2::ZERO,
         };
+        let shown = view.map_or(held, |v| now.shown_by(v, held));
         List {
-            now: *now,
-            moved: was.map_or(Vec2::ZERO, |was| now.offset - was.offset),
-            shown: view.map_or(held, |v| now.shown_by(v, held)),
+            now: now.clone(),
+            // A list pulled past its end springs back, and that moves no row for good.
+            moved: was.map_or(Vec2::ZERO, |was| now.past() - was.past()),
+            shown: Some(shown).filter(|r| now.shows && r.is_positive()),
             container: view.map(|v| v.container.clone()).unwrap_or_default(),
             lost,
         }
@@ -183,7 +260,7 @@ impl Scrolled {
             return moved.join("; ");
         }
         if self.lists.is_empty() {
-            return "no list moved; none in view scrolls".to_owned();
+            return "no list moved; none in view can scroll".to_owned();
         }
         let mut here: Vec<String> = self.lists.iter().take(NAMED).map(List::stands).collect();
         let rest = self.lists.len() - here.len();
@@ -197,7 +274,7 @@ impl Scrolled {
     pub(crate) fn data(&self) -> Value {
         let lists = self.lists.iter().map(|l| {
             json!({
-                "rect": rect(l.shown),
+                "rect": l.shown.map(rect),
                 "moved": pair(l.moved),
                 "past": pair(l.now.past()),
                 "to_go": pair(l.now.to_go()),
@@ -217,14 +294,13 @@ impl List {
     }
 
     fn can_move(&self) -> bool {
-        self.shown.is_positive() && (self.now.scrolls(0) || self.now.scrolls(1))
+        self.shown.is_some() && self.now.turns && self.now.scrolls_at_all()
     }
 
     /// Its place as a row gives one: `the list at y32-472 @8-115`.
     fn name(&self) -> String {
-        let r = match self.shown.is_positive() {
-            true => self.shown,
-            false => self.now.area,
+        let Some(r) = self.shown else {
+            return "a list now out of view".to_owned();
         };
         let container = match self.container.is_empty() {
             true => String::new(),

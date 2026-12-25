@@ -59,6 +59,11 @@ impl PointerLayers {
         self.rank(a) > self.rank(b)
     }
 
+    /// The top modal, when it keeps the pointer from `layer`.
+    pub(super) fn modal_over(&self, layer: LayerId) -> Option<LayerId> {
+        self.modal.filter(|m| self.above(*m, layer))
+    }
+
     /// The layer egui hands the pointer at `p` to; `None` where no floating layer takes it.
     pub fn top_at(&self, p: Pos2) -> Option<LayerId> {
         let (top, _) = self
@@ -79,7 +84,7 @@ impl PointerLayers {
         if w.hidden || !w.shown.is_positive() {
             return None;
         }
-        if let Some(m) = self.modal.filter(|m| self.above(*m, layer)) {
+        if let Some(m) = self.modal_over(layer) {
             return Some(Blocked {
                 by: m,
                 share: 1.0,

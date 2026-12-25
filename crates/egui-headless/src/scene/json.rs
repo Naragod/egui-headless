@@ -52,7 +52,7 @@ fn part((text, x1, x2): &(String, f32, f32)) -> Value {
 }
 
 fn list(v: &Viewport, places: &[ScrollPlace]) -> Value {
-    let place = places.iter().find(|p| p.is(v));
+    let place = ScrollPlace::of(v, places);
     json!({
         "rect": rect(v.rect),
         "content": rect(v.content),

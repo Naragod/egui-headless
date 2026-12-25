@@ -385,11 +385,11 @@ mod tests {
         let noted = format!("note: swipe again\n{status}");
         let both = format!("step 2: note: swipe again\n{step}");
         assert_eq!(scroll_line(1, &noted), Some(both));
-        let none = "ok · scene 4 · settled · no list moved; none in view scrolls";
+        let none = "ok · scene 4 · settled · no list moved; none in view can scroll";
         let said = scroll_line(0, none);
         assert_eq!(
             said.as_deref(),
-            Some("step 1: no list moved; none in view scrolls")
+            Some("step 1: no list moved; none in view can scroll")
         );
         assert_eq!(scroll_line(0, "ok · scene 4 · settled"), None);
     }
