@@ -75,3 +75,24 @@ fn json_tells_cut_words_from_whole_ones_and_ties_a_flag_to_its_widget() {
     assert_eq!(flag["refs"][0], cut["ref"]);
     assert!(json(&truncated(380.0), &[])["widgets"][0]["drawn"].is_null());
 }
+
+#[test]
+fn json_takes_no_figures_from_a_page_that_fits() {
+    let s = scene(|ui| {
+        ScrollArea::vertical().max_height(60.0).show(ui, |ui| {
+            for i in 0..12 {
+                ui.label(format!("Row {i}"));
+            }
+        });
+    });
+    let page = ScrollPlace {
+        id: egui::Id::unique("page"),
+        area: s.viewports[0].rect.expand(50.0),
+        offset: egui::Vec2::ZERO,
+        most: egui::Vec2::ZERO,
+        within: Vec::new(),
+        turns: true,
+    };
+    let list = json(&s, &[page])["lists"][0].clone();
+    assert!(list["past"].is_null() && list["to_go"].is_null(), "{list}");
+}

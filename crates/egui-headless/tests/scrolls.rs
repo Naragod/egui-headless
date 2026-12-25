@@ -271,6 +271,18 @@ fn a_list_under_another_or_over_a_page_is_not_taken_for_a_part_of_it() {
 }
 
 #[test]
+fn a_list_that_ends_past_the_window_in_one_that_scrolls_loses_no_rows() {
+    let (_app, mut c) = page("nested");
+    down(&mut c, -150.0);
+    // The inner list now runs from y450 to y550.
+    let end = turned(&mut c, at(50.0, 465.0), [0.0, -300.0]);
+    assert_eq!(
+        end,
+        "the list at y450-480 @0-100 moved 300 pt down, to its end"
+    );
+}
+
+#[test]
 fn a_list_the_wheel_cannot_turn_is_not_offered() {
     for name in ["modal", "disabled"] {
         let (_app, mut c) = page(name);
