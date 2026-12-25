@@ -802,6 +802,9 @@ pub struct WaitForArgs {
 
 impl ToRequest for WaitForArgs {
     fn request(self) -> Result<Request, ArgError> {
+        if self.text.trim().is_empty() {
+            return Err(ArgError("text is empty; give words to wait for".into()));
+        }
         if self.gone && self.region.is_some() {
             return Err(ArgError(
                 "gone takes no region, as a row can scroll out of one; give a role".into(),
@@ -1338,6 +1341,12 @@ mod tests {
         assert!(parse::<WaitForArgs>(json!({"text": "x", "max_ms": 60_001})).is_err());
         assert!(parse::<ClickArgs>(json!({"ref": "w1", "max_ms": 600_000})).is_err());
         assert!(parse::<SceneArgs>(json!({"max_ms": 600_000})).is_err());
+    }
+
+    #[test]
+    fn a_wait_for_no_words_is_refused() {
+        assert!(parse::<WaitForArgs>(json!({"text": " "})).is_err());
+        assert!(parse::<WaitForArgs>(json!({"text": "", "gone": true})).is_err());
     }
 
     #[test]
