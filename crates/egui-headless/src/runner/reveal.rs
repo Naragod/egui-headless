@@ -33,11 +33,13 @@ impl<A: eframe::App> Runner<A> {
         }
         if asked.exact(&self.latest).is_empty() {
             self.search(asked, &mut HashSet::default(), end);
+            self.settle_by(end);
         }
-        let found = asked.exact(&self.latest).into_iter().cloned().collect();
-        let r = self.the_one(id, asked, found)?;
+        let mut r = self.the_named(id, asked)?;
         if !self.shows_clear(id, &r, aim) {
-            self.bring(&r, end);
+            self.bring(asked, &r, end);
+            // On its way it may have come by another ref, as its neighbors came into view.
+            r = self.the_named(id, asked)?;
         }
         self.aim(id, &r, aim)?;
         let settled = !self.repaint_soon();
@@ -47,49 +49,45 @@ impl<A: eframe::App> Runner<A> {
         Ok(with_data(reply, json!({ "ref": r })))
     }
 
+    fn the_named(&mut self, id: u64, asked: &Asked) -> Result<String, Reply> {
+        let found = asked.exact(&self.latest).into_iter().cloned().collect();
+        self.the_one(id, asked, found)
+    }
+
     /// An act on `r` lands, on a part no list cuts and nothing of the device's lies over.
     fn shows_clear(&mut self, id: u64, r: &str, aim: Aim) -> bool {
         let clear = |w: &Widget| w.under.is_none() && w.shows_whole();
         self.latest.widget(r).is_some_and(clear) && self.aim(id, r, aim).is_ok()
     }
 
-    /// Scrolls each list round `r` until its middle lies in the middle of what shows of the
-    /// list, the outermost first. A phone's keyboard over it goes first, as a person would
-    /// close it to see.
-    fn bring(&mut self, r: &str, end: Instant) {
+    /// Scrolls each list round `r`, the control asked for, until its middle lies in the middle
+    /// of what shows of the list. The innermost goes first: the others then bring what shows
+    /// of it. A phone's keyboard over it goes before all, as a person would close it to see.
+    fn bring(&mut self, asked: &Asked, r: &str, end: Instant) {
         let waits = |w: &Widget| scene::waits_on_keyboard(&self.latest, w);
         if self.latest.widget(r).is_some_and(waits) {
             self.keyboard = self.keyboard.closed();
             self.settle_by(end);
         }
-        for list in self.lists_round(r) {
+        let round = self.latest.widget(r);
+        let round = round.map(|w| scene::lists_round(&self.ctx, w));
+        for list in round.unwrap_or_default() {
             let Some(place) = self.place(list) else {
                 continue;
             };
-            let Some(w) = self.latest.widget(r) else {
+            let Some(w) = asked.exact(&self.latest).into_iter().next() else {
                 return;
             };
             let free = scene::free_part(&self.latest.covers, self.window());
-            let to = place.area.intersect(free).center();
+            let to = match place.area.intersect(free) {
+                shows if shows.is_positive() => shows.center(),
+                _ => place.area.center(),
+            };
             let offset = place.offset + (w.rect.center() - to);
-            self.scroll_to(&place, offset, end);
+            if self.turn_to(&place, offset) {
+                self.settle_by(end);
+            }
         }
-    }
-
-    /// The lists `r` lies in, the outermost first.
-    fn lists_round(&self, r: &str) -> Vec<Id> {
-        let places = scene::scroll_places(&self.ctx).unwrap_or_default();
-        let list = self.latest.widget(r).and_then(|w| w.viewport);
-        let own = list.and_then(|i| ScrollPlace::of(&self.latest.viewports[i], &places));
-        let Some(own) = own else {
-            return Vec::new();
-        };
-        let mut round: Vec<&ScrollPlace> = places
-            .iter()
-            .filter(|p| p.id == own.id || own.within.contains(&p.id))
-            .collect();
-        round.sort_by_key(|p| p.within.len());
-        round.iter().map(|p| p.id).collect()
     }
 
     /// Looks for the name down every list in view, and down the lists each brings into view.
@@ -124,14 +122,23 @@ impl<A: eframe::App> Runner<A> {
         {
             let mut offset = now.offset;
             offset[axis] = to;
-            self.scroll_to(&now, offset, end);
+            self.turn_to(&now, offset);
+            self.glance();
             if !asked.exact(&self.latest).is_empty() || self.search(asked, seen, end) {
                 return true;
             }
             to += page;
         }
         if let Some(now) = self.place(list.id) {
-            self.scroll_to(&now, list.offset, end);
+            if Instant::now() >= end {
+                let left = (now.most[axis] - now.offset[axis]).max(0.0);
+                self.turn.notes.push(format!(
+                    "note: time ran out {:.0} pt along a list, with {left:.0} pt not looked at",
+                    now.offset[axis]
+                ));
+            }
+            self.turn_to(&now, list.offset);
+            self.glance();
         }
         false
     }
@@ -153,14 +160,18 @@ impl<A: eframe::App> Runner<A> {
         places.into_iter().find(|p| p.id == list)
     }
 
-    /// Scrolls a list a person could scroll as near to `offset` as it goes.
-    fn scroll_to(&mut self, list: &ScrollPlace, offset: Vec2, end: Instant) {
-        if !list.turns {
-            return;
-        }
+    /// Scrolls a list a person could scroll as near to `offset` as it goes. Whether it moves.
+    fn turn_to(&mut self, list: &ScrollPlace, offset: Vec2) -> bool {
         let offset = offset.clamp(Vec2::ZERO, list.most.max(Vec2::ZERO));
-        if offset != list.offset && scene::set_scroll(&self.ctx, list.id, offset) {
-            self.settle_by(end);
+        list.turns && offset != list.offset && scene::set_scroll(&self.ctx, list.id, offset)
+    }
+
+    /// Two frames, the second for rows an app lays out by what the last one showed. A search
+    /// waits for no more: a page with a spinner never settles.
+    fn glance(&mut self) {
+        for _ in 0..2 {
+            self.pace();
+            self.step();
         }
     }
 

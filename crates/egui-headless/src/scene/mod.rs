@@ -38,7 +38,9 @@ pub(crate) use json::json;
 pub(crate) use names::{Asked, closest, found, listed, none, several};
 pub use pointer::{Blocked, PointerLayers, aim_points, pointer_layers};
 pub use refs::{RefBook, refs_in};
-pub(crate) use scrolled::{ScrollPlace, Scrolled, scroll_places, scrolled, set_scroll};
+pub(crate) use scrolled::{
+    ScrollPlace, Scrolled, lists_round, scroll_places, scrolled, set_scroll,
+};
 pub use tooltip::{Anchor, Tooltip, TooltipLayer, hover_lines, tooltip_layers};
 pub(crate) use words::has_words;
 pub use write::{at_a_glance, find, find_with, focus_line, write};

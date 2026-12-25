@@ -45,6 +45,9 @@ fn tiny_controls_side_by_side_are_a_warning_and_names_say_which() {
     // A tiny one beside a large one is as easy to miss.
     const BY_LARGE: &[Rect] = &[boxed(20.0, 20.0, 16.0, 16.0), boxed(38.0, 0.0, 60.0, 60.0)];
     assert_eq!(severities(1.0, BY_LARGE), [Severity::Warn]);
+    // Two tiny ones stand 24 apart, middle to middle, though neither box is near the other.
+    const SPACED: &[Rect] = &[boxed(20.0, 20.0, 12.0, 12.0), boxed(42.0, 20.0, 12.0, 12.0)];
+    assert_eq!(severities(1.0, SPACED), [Severity::Warn; 2]);
 }
 
 #[test]
@@ -68,6 +71,21 @@ fn a_size_is_judged_in_dp_so_a_zoomed_app_has_larger_controls() {
     const PAIR: &[Rect] = &[boxed(20.0, 20.0, 40.0, 40.0), boxed(62.0, 20.0, 40.0, 40.0)];
     assert_eq!(severities(1.0, PAIR).len(), 2);
     assert_eq!(severities(1.25, PAIR), [], "50 dp each");
+    assert_eq!(severities(0.5, PAIR), [Severity::Warn; 2], "20 dp each");
+}
+
+#[test]
+fn links_and_a_control_under_another_layer_are_left_alone() {
+    let flags = small(1.0, |ui| {
+        let _ = ui.link("Terms");
+        let _ = ui.link("Privacy");
+        controls(ui, &[boxed(20.0, 100.0, 16.0, 16.0)]);
+        let card = egui::Area::new(egui::Id::unique("card")).fixed_pos([38.0, 100.0]);
+        card.show(ui.ctx(), |ui| {
+            ui.push_id("on it", |ui| ui.add(egui::Button::new("B").small()));
+        });
+    });
+    assert_eq!(flags, []);
 }
 
 #[test]

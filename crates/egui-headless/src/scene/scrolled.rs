@@ -2,7 +2,7 @@
 
 use super::json::{rect, round};
 use super::words::words;
-use super::{Scene, Viewport, pointer_layers};
+use super::{Scene, Viewport, Widget, pointer_layers};
 use egui::{Pos2, Rect, Vec2, WidgetRect, scroll_area};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,6 +38,12 @@ struct Saved {
 /// Every scroll area of the pass that just ended, top to bottom then left to right; `None`
 /// from an egui that no longer saves what this reads. Call it outside any `Context` closure.
 pub(crate) fn scroll_places(ctx: &egui::Context) -> Option<Vec<ScrollPlace>> {
+    Some(places_and_bars(ctx)?.0)
+}
+
+type Bars = Vec<Option<WidgetRect>>;
+
+fn places_and_bars(ctx: &egui::Context) -> Option<(Vec<ScrollPlace>, Bars)> {
     let states = super::capture::scroll_states(ctx).into_iter();
     let mut places = states
         .map(|(id, _, state)| place(id, &state))
@@ -48,18 +54,38 @@ pub(crate) fn scroll_places(ctx: &egui::Context) -> Option<Vec<ScrollPlace>> {
             .then(at.x.total_cmp(&other.x))
             .then(a.id.value().cmp(&b.id.value()))
     });
-    let bars: Vec<Option<WidgetRect>> = places.iter().map(|p| bar(ctx, p.id)).collect();
+    let bars: Bars = places.iter().map(|p| bar(ctx, p.id)).collect();
     let within: Vec<Vec<egui::Id>> = places
         .iter()
         .zip(&bars)
-        .map(|(p, bar)| holders(ctx, (p, bar.as_ref()), &places, &bars))
+        .map(|(p, bar)| holders(ctx, (p.area, bar.as_ref()), &places, &bars))
+        .zip(&places)
+        .map(|(round, p)| round.into_iter().filter(|id| *id != p.id).collect())
         .collect();
     let pointer = pointer_layers(ctx);
-    for ((p, bar), within) in places.iter_mut().zip(bars).zip(within) {
+    for ((p, bar), within) in places.iter_mut().zip(&bars).zip(within) {
         p.within = within;
-        p.turns = bar.is_none_or(|b| b.enabled && pointer.modal_over(b.layer_id).is_none());
+        p.turns = bar
+            .as_ref()
+            .is_none_or(|b| b.enabled && pointer.modal_over(b.layer_id).is_none());
     }
-    Some(places)
+    Some((places, bars))
+}
+
+/// The scroll areas `w` sits in, the innermost first, in view or not. Call it outside any
+/// `Context` closure.
+pub(crate) fn lists_round(ctx: &egui::Context, w: &Widget) -> Vec<egui::Id> {
+    let Some((places, bars)) = places_and_bars(ctx) else {
+        return Vec::new();
+    };
+    let own = ctx.viewport(|v| {
+        let mut all = v.prev_pass.widgets.layers().flat_map(|(_, on)| on);
+        all.find(|r| r.id.value() == w.id).copied()
+    });
+    let round = holders(ctx, (w.rect, own.as_ref()), &places, &bars);
+    let mut lists: Vec<&ScrollPlace> = places.iter().filter(|p| round.contains(&p.id)).collect();
+    lists.sort_by_key(|p| std::cmp::Reverse(p.within.len()));
+    lists.iter().map(|p| p.id).collect()
 }
 
 fn place(id: egui::Id, state: &scroll_area::State) -> Option<ScrollPlace> {
@@ -103,28 +129,29 @@ fn bar(ctx: &egui::Context, area: egui::Id) -> Option<WidgetRect> {
         .find_map(|axis| widget(ctx, area.with(axis)))
 }
 
-/// The ids of the scroll areas `p` sits in. Its bar tells the `Ui`s around it, and one of
-/// them is a holder's content: it sits beside the holder's own bar and shows in the holder's
-/// box. With no bar to tell, a holder is one whose content box spans `p`.
+/// The ids of the scroll areas round `part`, itself too when it is one. `own`, a list's bar or
+/// a control's box, tells the `Ui`s around it, and one of them is a holder's content: it sits
+/// beside the holder's own bar and shows in the holder's box. With none to tell, a holder is
+/// one whose content box spans `part`.
 fn holders(
     ctx: &egui::Context,
-    (p, bar): (&ScrollPlace, Option<&WidgetRect>),
+    (part, own): (Rect, Option<&WidgetRect>),
     all: &[ScrollPlace],
     bars: &[Option<WidgetRect>],
 ) -> Vec<egui::Id> {
     let above = |w: &WidgetRect| widget(ctx, w.parent_id).filter(|up| up.id != w.id);
-    let around: Vec<WidgetRect> = std::iter::successors(bar.and_then(above), above)
-        .take_while(|up| bar.is_some_and(|b| b.layer_id == up.layer_id))
+    let around: Vec<WidgetRect> = std::iter::successors(own.and_then(above), above)
+        .take_while(|up| own.is_some_and(|b| b.layer_id == up.layer_id))
         .collect();
-    let holds = |(h, its): &(&ScrollPlace, &Option<WidgetRect>)| match (bar, its) {
+    let holds = |(h, its): &(&ScrollPlace, &Option<WidgetRect>)| match (own, its) {
         (Some(_), Some(its)) => around
             .iter()
             .any(|up| up.parent_id == its.parent_id && h.shows_in_it(up.interact_rect)),
-        _ => h.content().expand(1.0).contains_rect(p.area),
+        _ => h.content().expand(1.0).contains_rect(part),
     };
     all.iter()
         .zip(bars)
-        .filter(|(h, _)| h.id != p.id && h.scrolls_at_all())
+        .filter(|(h, _)| h.scrolls_at_all())
         .filter(holds)
         .map(|(h, _)| h.id)
         .collect()
