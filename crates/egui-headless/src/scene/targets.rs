@@ -132,7 +132,7 @@ fn is_target(w: &Widget) -> bool {
 
 impl Widget {
     /// No list or window edge cuts it.
-    fn shows_whole(&self) -> bool {
+    pub(crate) fn shows_whole(&self) -> bool {
         self.shown.expand(SLACK).contains_rect(self.rect)
     }
 }

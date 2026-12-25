@@ -3,7 +3,7 @@
 use super::reply::bad_request;
 use super::{Runner, Turn};
 use crate::protocol::{DEFAULT_MAX_MS, Reply, Request, Target};
-use crate::scene::{self, Asked};
+use crate::scene::{self, Asked, Widget};
 
 impl<A: eframe::App> Runner<A> {
     /// The request with a target given by name turned into the ref of the one control that has
@@ -41,25 +41,40 @@ impl<A: eframe::App> Runner<A> {
             true => asked.holding(&self.latest),
             false => exact,
         };
+        let found: Vec<Widget> = found.into_iter().cloned().collect();
+        if let [one] = found.as_slice() {
+            self.turn.notes.push(scene::found(asked, one));
+        }
+        self.the_one(id, asked, found)
+    }
+
+    /// The ref of the one control `found` for a name; a refusal when it holds none or several.
+    pub(super) fn the_one(
+        &mut self,
+        id: u64,
+        asked: &Asked,
+        found: Vec<Widget>,
+    ) -> Result<String, Reply> {
         let (shown, answer) = match found.as_slice() {
             [one] => {
-                self.turn.notes.push(scene::found(asked, one));
-                self.turn.named = Some(one.r#ref.clone());
-                (found.clone(), Ok(one.r#ref.clone()))
+                let r = one.r#ref.clone();
+                self.turn.named = Some(r.clone());
+                (found, Ok(r))
             }
             [] => {
                 let near = scene::closest(asked, &self.latest);
                 let why = scene::none(asked, &near);
                 self.turn.notes.extend(scene::unlaid_rows(&self.latest));
+                let near = near.into_iter().cloned().collect();
                 (near, Err(bad_request(id, why)))
             }
-            many => (
-                found.clone(),
-                Err(bad_request(id, scene::several(asked, many))),
-            ),
+            many => {
+                let why = scene::several(asked, many);
+                (found, Err(bad_request(id, why)))
+            }
         };
         // A ref this reply gives acts on the widget it was given for.
-        let known = shown.into_iter().map(|w| (w.r#ref.clone(), w.clone()));
+        let known = shown.into_iter().map(|w| (w.r#ref.clone(), w));
         self.known_refs.extend(known);
         answer
     }

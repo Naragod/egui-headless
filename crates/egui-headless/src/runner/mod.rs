@@ -10,6 +10,7 @@ mod picture;
 mod reads;
 mod render;
 mod reply;
+mod reveal;
 mod save;
 mod wait;
 
@@ -20,9 +21,9 @@ use crate::journal;
 use crate::keyboard::Keyboard;
 use crate::options::{Options, check_size};
 use crate::protocol::{
-    DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, Surface, Target,
+    DEFAULT_MAX_MS, ErrorKind, Format, Observe, Reply, Request, RevealFor, Surface, Target,
 };
-use crate::scene::{self, Filter, Scene, Widget};
+use crate::scene::{self, Asked, Filter, Scene, Widget};
 use crate::sent::{self, Outcome, Sent};
 use crate::server::{Msg, Shared};
 use crate::surface::{self, Pointer};
@@ -526,6 +527,23 @@ impl<A: eframe::App> Runner<A> {
                     region: None,
                 };
                 self.wait_gone(id, &wanted, observe, max_ms)
+            }
+            Request::Reveal {
+                name,
+                role,
+                act,
+                max_ms,
+            } => {
+                let asked = Asked {
+                    name: &name,
+                    role: role.as_deref(),
+                    field: act == RevealFor::Type,
+                };
+                let aim = match act {
+                    RevealFor::Hover => Aim::Hover,
+                    RevealFor::Press | RevealFor::Type => Aim::Press,
+                };
+                self.reveal(id, &asked, aim, max_ms)
             }
             Request::Command {
                 name,

@@ -107,7 +107,7 @@ impl<A: eframe::App> Runner<A> {
     /// Where the pointer goes for ref `r`: inside the part of its widget that shows, clear of
     /// any window or popup on top of it, and of any widget on its layer that egui would hand a
     /// click to instead.
-    fn aim(&mut self, id: u64, r: &str, aim: Aim) -> Result<Pos2, Reply> {
+    pub(super) fn aim(&mut self, id: u64, r: &str, aim: Aim) -> Result<Pos2, Reply> {
         let w = self.resolve(id, r)?;
         let shown = w.shown.intersect(self.window());
         if w.hidden || !shown.is_positive() {

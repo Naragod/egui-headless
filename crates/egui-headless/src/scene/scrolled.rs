@@ -74,6 +74,23 @@ fn place(id: egui::Id, state: &scroll_area::State) -> Option<ScrollPlace> {
     })
 }
 
+/// Scrolls an area to `offset` at its next frame, as a drag of its bar does: one that keeps
+/// to its end lets go. Whether egui took it. Call it outside any `Context` closure.
+pub(crate) fn set_scroll(ctx: &egui::Context, id: egui::Id, offset: Vec2) -> bool {
+    let set = || {
+        let mut state = serde_json::to_value(scroll_area::State::load(ctx, id)?).ok()?;
+        state["offset"] = serde_json::to_value(offset).ok()?;
+        state["offset_target"] = json!([null, null]);
+        state["scroll_stuck_to_end"] = json!([false, false]);
+        serde_json::from_value::<scroll_area::State>(state).ok()
+    };
+    let Some(state) = set() else {
+        return false;
+    };
+    state.store(ctx, id);
+    true
+}
+
 fn widget(ctx: &egui::Context, id: egui::Id) -> Option<WidgetRect> {
     ctx.viewport(|v| v.prev_pass.widgets.get(id).copied())
 }
@@ -114,7 +131,7 @@ fn holders(
 }
 
 impl ScrollPlace {
-    fn scrolls(&self, axis: usize) -> bool {
+    pub(crate) fn scrolls(&self, axis: usize) -> bool {
         self.most[axis] >= LEAST
     }
 
@@ -163,7 +180,7 @@ impl ScrollPlace {
 
     /// The one of `places` that `v` is; of those that fit alike, the smallest, for a list lies
     /// in the box of the list around it too.
-    pub(super) fn of<'a>(v: &Viewport, places: &'a [Self]) -> Option<&'a Self> {
+    pub(crate) fn of<'a>(v: &Viewport, places: &'a [Self]) -> Option<&'a Self> {
         let fit = places.iter().filter(|p| p.is(v));
         fit.min_by(|a, b| a.area.area().total_cmp(&b.area.area()))
     }

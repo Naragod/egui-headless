@@ -199,6 +199,7 @@ pub fn reply_wait(request: &Request) -> Duration {
         | Request::Changes { max_ms }
         | Request::WaitFor { max_ms, .. }
         | Request::WaitGone { max_ms, .. }
+        | Request::Reveal { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
         Request::Info
         | Request::Edges { .. }

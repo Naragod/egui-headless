@@ -209,6 +209,18 @@ fn default_hold_ms() -> u64 {
     DEFAULT_HOLD_MS
 }
 
+/// What a `Reveal` readies a control for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevealFor {
+    /// A click, a tap, or a hold.
+    #[default]
+    Press,
+    Hover,
+    /// Typed text: a field alone has the name.
+    Type,
+}
+
 /// Every request the app answers.
 ///
 /// `Reply::text` is what an agent reads. `Reply::data` carries the structured part:
@@ -221,6 +233,7 @@ fn default_hold_ms() -> u64 {
 /// - `UiBlocked` errors: `{"request": "dropped" | "running", "last_scene": 4}`
 /// - `Log`: `{"records": [{"seq": 3, "kind": "panic", "text": "..."}], "next": 4}`
 /// - `Hold` with a `path` adds `"path"` to what an action carries
+/// - `Reveal` adds `"ref"` to what a read carries
 /// - Actions and reads: `{"scene": 12, "settled": true}`
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -449,6 +462,18 @@ pub enum Request {
         role: Option<String>,
         #[serde(default)]
         observe: Observe,
+        #[serde(default = "default_max_ms")]
+        max_ms: u64,
+    },
+    /// Scroll the lists round the one control with this very name until `act` on it would land,
+    /// looking down lists that lay out the rows in view alone too. The reply names its ref. For
+    /// a run of saved steps, which cannot know how much of a list each screen shows.
+    Reveal {
+        name: String,
+        #[serde(default)]
+        role: Option<String>,
+        #[serde(default)]
+        act: RevealFor,
         #[serde(default = "default_max_ms")]
         max_ms: u64,
     },

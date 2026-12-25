@@ -77,8 +77,8 @@ pub(crate) fn found(asked: &Asked, w: &Widget) -> String {
 }
 
 /// Why a name that `found` all have was not acted on, and how to pick one.
-pub(crate) fn several(asked: &Asked, found: &[&Widget]) -> String {
-    let listed: Vec<String> = found.iter().take(LISTED).map(|w| listed(w)).collect();
+pub(crate) fn several(asked: &Asked, found: &[Widget]) -> String {
+    let listed: Vec<String> = found.iter().take(LISTED).map(listed).collect();
     let more = match found.len().saturating_sub(LISTED) {
         0 => String::new(),
         more => format!(" · and {more} more"),

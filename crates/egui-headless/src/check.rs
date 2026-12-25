@@ -25,6 +25,7 @@ pub(crate) fn check(request: &Request) -> Result<(), String> {
         | Request::Changes { max_ms }
         | Request::WaitFor { max_ms, .. }
         | Request::WaitGone { max_ms, .. }
+        | Request::Reveal { max_ms, .. }
         | Request::Command { max_ms, .. } => *max_ms,
         Request::Info
         | Request::Edges { .. }
@@ -76,6 +77,7 @@ pub(crate) const NAMES_TAKEN: &str =
 /// A name goes to one of the five acts that find it, and has words to find it by.
 fn check_names(request: &Request) -> Result<(), String> {
     let is_name = |t: &Target| matches!(t, Target::Named { .. });
+    let nameless = || Err("name is empty; give the words a row quotes for the control".into());
     let misplaced = match request {
         Request::Click { target, .. }
         | Request::Tap { target, .. }
@@ -83,10 +85,11 @@ fn check_names(request: &Request) -> Result<(), String> {
         | Request::Hover { target, .. }
         | Request::TypeText { target, .. } => match target {
             Target::Named { name, .. } if !has_words(name) => {
-                return Err("name is empty; give the words a row quotes for the control".into());
+                return nameless();
             }
             _ => false,
         },
+        Request::Reveal { name, .. } if !has_words(name) => return nameless(),
         Request::Scroll { target, .. } | Request::Pinch { target, .. } => is_name(target),
         Request::Drag { from, to, .. } => is_name(from) || is_name(to),
         Request::Swipe { from, to, .. } => is_name(from) || to.as_ref().is_some_and(is_name),
