@@ -1175,7 +1175,7 @@ mod tests {
         assert_eq!(parse::<HoldArgs>(json!({"ref": "w1"})), hold(1000, None));
         assert_eq!(
             parse::<HoldArgs>(json!({"ref": "w1", "ms": 300, "path": "/tmp/held.png"})),
-            hold(300, Some("/tmp/held.png".into()))
+            hold(300, Some(absolute("/tmp/held.png".into())))
         );
     }
 
@@ -1445,7 +1445,7 @@ mod tests {
         assert_eq!(
             got,
             Ok(Request::DropFiles {
-                paths: vec!["/tmp/a.csv".into()],
+                paths: vec![absolute("/tmp/a.csv".into())],
                 at: Some([1.0, 2.0]),
                 observe: Observe::Diff,
                 max_ms: DEFAULT_MAX_MS

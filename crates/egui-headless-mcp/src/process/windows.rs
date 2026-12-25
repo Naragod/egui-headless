@@ -282,3 +282,97 @@ pub async fn shutdown_signal() {
         _ = close.recv() => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launch::{Launch, Spec};
+    use crate::process::helper;
+    use std::os::windows::process::ExitStatusExt;
+    use std::time::Instant;
+    use windows_sys::Win32::Foundation::GetHandleInformation;
+
+    #[test]
+    fn a_crash_code_reads_as_hex() {
+        let note = |code| exit_note(ExitStatus::from_raw(code));
+        assert_eq!(note(3), "exit code 3");
+        assert_eq!(note(0xC000_0005), "exit code 0xC0000005");
+    }
+
+    /// The access list of a file or folder, as Windows itself reads it back.
+    fn access_of(path: &Path) -> String {
+        let ask = format!(
+            "(New-Object System.IO.FileInfo '{}').GetAccessControl('Access').GetSecurityDescriptorSddlForm('Access')",
+            path.display()
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ask])
+            .output()
+            .expect("powershell");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn the_log_folder_and_what_it_holds_are_the_owners_alone() {
+        let launch = Launch::start(helper::spec("exit 0")).expect("start");
+        let access = access_of(launch.folder());
+        assert!(access.starts_with("D:P"), "{access}");
+        let file = access_of(&launch.folder().join("stdout.log"));
+        for access in [access, file] {
+            let mut who: Vec<&str> = access
+                .split(')')
+                .filter_map(|rule| rule.rsplit_once(";;;"))
+                .map(|(_, who)| who)
+                .collect();
+            who.sort();
+            assert_eq!(who, ["BA", "OW", "SY"], "{access}");
+        }
+    }
+
+    #[test]
+    fn a_folder_goes_with_all_it_holds() {
+        let folder = private_folder().expect("folder");
+        let path = folder.path().to_owned();
+        std::fs::write(path.join("stdout.log"), "words").expect("write");
+        drop(folder);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_cmd_file_starts_by_its_bare_name_from_a_folder_with_a_space() {
+        let dir = tempfile::tempdir().expect("dir");
+        let tools = dir.path().join("my tools");
+        std::fs::create_dir(&tools).expect("folder");
+        std::fs::write(tools.join("shim.cmd"), "@echo %~1>\"%OUT%\"\r\n").expect("shim");
+        let out = dir.path().join("out.txt");
+        let spec = Spec {
+            command: "shim".into(),
+            args: vec!["two words".into()],
+            env: [
+                ("Path".to_owned(), tools.display().to_string()),
+                ("OUT".to_owned(), out.display().to_string()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let launch = Launch::start(spec).expect("start");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while launch.is_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let said = std::fs::read_to_string(&out).expect("the shim's words");
+        assert_eq!(said.trim_end(), "two words");
+    }
+
+    #[test]
+    fn the_servers_own_streams_are_not_passed_on() {
+        keep_stdio_private();
+        for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let mut flags = 0;
+            // SAFETY: the call writes one u32, and `flags` outlives it.
+            let read = unsafe { GetHandleInformation(GetStdHandle(stream), &mut flags) };
+            assert!(read == 0 || flags & HANDLE_FLAG_INHERIT == 0, "{stream}");
+        }
+    }
+}

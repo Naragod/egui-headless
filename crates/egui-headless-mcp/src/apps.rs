@@ -662,24 +662,20 @@ fn building_text(app: &App) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::helper;
 
     fn strings(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }
 
-    /// An app that is a shell running `script`.
-    fn shell(script: &str) -> App {
-        let spec = Spec {
-            command: "sh".into(),
-            args: strings(&["-c", script]),
-            ..Default::default()
-        };
-        spawn("sh".into(), spec).expect("spawn")
+    /// An app that follows `script`.
+    fn stand_in(script: &str) -> App {
+        spawn("app".into(), helper::spec(script)).expect("spawn")
     }
 
     /// How an app reads once `script` has ended.
     fn state_after(script: &str) -> State {
-        let app = shell(script);
+        let app = stand_in(script);
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.alive() && Instant::now() < deadline {
             std::thread::sleep(POLL);
@@ -691,23 +687,43 @@ mod tests {
     fn an_exit_says_how_the_app_ended() {
         let exited = |why: &str| State::Exited(why.into());
         assert_eq!(state_after("exit 3"), exited("exit code 3"));
-        assert_eq!(state_after("kill -KILL $$"), exited("signal 9"));
-        let panic = "echo \"thread 'worker' panicked at src/w.rs:1:1:\" >&2";
+        let panic = "say thread 'worker' panicked at src/w.rs:1:1:";
         assert_eq!(
-            state_after(&format!("{panic}; exit 0")),
+            state_after(&format!("{panic};exit 0")),
             exited("exit code 0"),
             "a worker's old panic did not end it"
         );
         assert!(matches!(
-            state_after(&format!("{panic}; exit 101")),
+            state_after(&format!("{panic};exit 101")),
             State::Panicked(_)
         ));
+    }
+
+    /// An app that is a shell running `script`.
+    #[cfg(unix)]
+    fn shell(script: &str) -> Spec {
+        Spec {
+            command: "sh".into(),
+            args: strings(&["-c", script]),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_that_ended_the_app_is_named() {
+        let app = spawn("sh".into(), shell("kill -KILL $$")).expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.alive() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        assert_eq!(app.state(), State::Exited("signal 9".into()));
     }
 
     #[tokio::test]
     async fn stopping_every_app_removes_a_log_folder_still_in_use() {
         let apps = Apps::default();
-        let app = Arc::new(shell("sleep 30"));
+        let app = Arc::new(stand_in("sleep 30000"));
         apps.put(app.clone()).await;
         apps.stop_all().await;
         assert!(!app.launch.as_ref().expect("launch").folder().exists());
@@ -754,6 +770,7 @@ mod tests {
         assert!(!fail.text.contains("retry"), "{}", fail.text);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_stop_gives_the_group_its_grace_when_the_leader_exits_first() {
         let dir = tempfile::tempdir().expect("dir");
@@ -763,16 +780,43 @@ mod tests {
 sh -c 'trap "sleep 0.3; echo done > \"$MARK\"; exit 0" TERM; while :; do sleep 0.05; done' &
 wait"#;
         let spec = Spec {
-            command: "sh".into(),
-            args: vec!["-c".into(), script.into()],
             env: [("MARK".to_owned(), mark.display().to_string())].into(),
-            ..Default::default()
+            ..shell(script)
         };
         let app = spawn("wrapper".into(), spec).expect("spawn");
         tokio::time::sleep(Duration::from_millis(300)).await;
         terminate(&[&app]).await;
         assert!(mark.exists(), "the child was killed inside its grace");
         assert!(app.launch.as_ref().expect("launch").is_done());
+    }
+
+    /// The same where stdin closing is the word to end.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_gives_the_tree_its_grace_when_the_leader_exits_first() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mark = dir.path().join("graceful");
+        let mut spec = helper::spec("start;ready;stdin");
+        let child = format!("stdin;sleep 300;write {}", mark.display());
+        spec.env.insert(helper::CHILD.into(), child);
+        let app = spawn("wrapper".into(), spec).expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.ready_file.exists() && Instant::now() < deadline {
+            tokio::time::sleep(POLL).await;
+        }
+        terminate(&[&app]).await;
+        assert!(mark.exists(), "the child was killed inside its grace");
+        assert!(app.launch.as_ref().expect("launch").is_done());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_does_not_wait_on_a_build_which_hears_nothing() {
+        let app = stand_in("sleep 30000");
+        let began = Instant::now();
+        terminate(&[&app]).await;
+        assert!(app.launch.as_ref().expect("launch").is_done());
+        assert!(began.elapsed() < STOP_GRACE, "{:?}", began.elapsed());
     }
 
     #[test]
