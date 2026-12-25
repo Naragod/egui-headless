@@ -11,6 +11,7 @@ pub mod demo;
 pub mod edge;
 pub mod names_app;
 pub mod probe;
+pub mod scrolls_app;
 pub mod touch_page;
 
 use egui_headless::protocol::{ErrorKind, READY_ENV, Ready, Reply, SIZE_ENV, SURFACE_ENV};
@@ -47,6 +48,7 @@ pub fn run_child() {
         "edge" => edge::main(),
         "bars" => bars_app::main(),
         "names" => names_app::main(),
+        "scrolls" => scrolls_app::main(),
         other => panic!("no test app named {other}"),
     };
     // `run` comes back only when the app could not start.
