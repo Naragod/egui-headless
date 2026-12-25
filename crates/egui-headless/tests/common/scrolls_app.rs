@@ -89,8 +89,14 @@ impl Scrolls {
                 ui.allocate_space(vec2(100.0, 100.4));
             }),
             "nested" => self.nested(ui),
-            "one_start" => self.list(ui, "outer", down(), |app, ui| {
+            // The outer list ends at y200, and the inner one starts at y300.
+            "boxed" => self.list(ui, "outer", down().max_height(200.0), |app, ui| {
+                rows(ui, 15);
                 app.list(ui, "inner", down().max_height(100.0), |_, ui| rows(ui, 20));
+            }),
+            // Both hold 900 points of rows, so their length does not tell them apart.
+            "one_start" => self.list(ui, "outer", down(), |app, ui| {
+                app.list(ui, "inner", down().max_height(100.0), |_, ui| rows(ui, 45));
                 rows(ui, 40);
             }),
             "right" => {
