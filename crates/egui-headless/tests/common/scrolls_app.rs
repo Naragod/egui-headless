@@ -14,6 +14,8 @@ pub struct Scrolls {
     /// What egui told each list as it drew it: its name, how far it is scrolled, and how far
     /// it can be.
     told: Vec<(&'static str, egui::Vec2, egui::Vec2)>,
+    /// The words of the last button pressed.
+    pressed: String,
 }
 
 fn row(ui: &mut Ui, width: f32, words: String) {
@@ -39,6 +41,15 @@ impl Scrolls {
         let most = out.content_size - out.inner_rect.size();
         let told = (name, out.state.unclamped_offset(), most);
         self.told.push(told);
+    }
+
+    fn button(&mut self, ui: &mut Ui, words: String) {
+        if ui
+            .add_sized(vec2(100.0, ROW), egui::Button::new(&words))
+            .clicked()
+        {
+            self.pressed = words;
+        }
     }
 
     /// 30 rows, a list of 20 more in 100 points, then 20 rows.
@@ -174,6 +185,36 @@ impl Scrolls {
                 let most = out.content_size - out.inner_rect.size();
                 self.told.push(("list", out.state.unclamped_offset(), most));
             }
+            // Buttons in rows laid out as they come into view, and more in a list far down it.
+            "buttons" => {
+                let out = down()
+                    .auto_shrink(false)
+                    .show_rows(ui, ROW, 300, |ui, shown| {
+                        for i in shown {
+                            self.button(ui, format!("Pick {i}"));
+                        }
+                    });
+                let most = out.content_size - out.inner_rect.size();
+                self.told.push(("list", out.state.unclamped_offset(), most));
+            }
+            "deep" => self.list(ui, "outer", down().auto_shrink(false), |app, ui| {
+                rows(ui, 60);
+                let inner = down().max_height(100.0).min_scrolled_height(100.0);
+                inner.id_salt("inner").show_rows(ui, ROW, 80, |ui, shown| {
+                    for i in shown {
+                        app.button(ui, format!("Deep {i}"));
+                    }
+                });
+                rows(ui, 60);
+            }),
+            // Keeps to its end, as a log does, with a button on its first row.
+            "log" => {
+                let log = down().auto_shrink(false).stick_to_bottom(true);
+                self.list(ui, "log", log, |app, ui| {
+                    app.button(ui, "Oldest".into());
+                    rows(ui, 100);
+                });
+            }
             "gives_way" => self.gives_way(ui),
             other => panic!("no page {other}"),
         }
@@ -199,6 +240,9 @@ pub fn main() -> eframe::Result {
         app.page = args["name"].as_str().unwrap_or_default().to_owned();
         app.told.clear();
         Ok(Value::Null)
+    })
+    .command("pressed", "The last button pressed", |app, _| {
+        Ok(json!(app.pressed))
     })
     .command("told", "What egui told each list", |app, _| {
         let told = app.told.iter().map(|(name, by, most)| {

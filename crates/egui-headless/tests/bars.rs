@@ -667,3 +667,31 @@ fn a_pinch_keeps_both_fingers_off_the_covers() {
     back(&mut c);
     c.ok(near);
 }
+
+/// Brings `name` clear of what lies over it, then taps it.
+fn reveal_and_tap(c: &mut Client, name: &str) {
+    let data = c.ok(json!({ "op": "reveal", "name": name })).data;
+    let r = data.expect("data")["ref"].as_str().map(str::to_owned);
+    let target = by_ref(&r.expect("a ref"));
+    c.ok(json!({ "op": "tap", "target": target }));
+}
+
+#[test]
+fn a_reveal_brings_a_row_clear_of_the_bars_and_the_keyboard() {
+    let (_app, mut c) = phone(false);
+    c.command("list", json!({ "top": 300.0, "height": 460.0, "rows": 60 }));
+    // Rows are 24 points apart, so this one lies under the button bar.
+    reveal_and_tap(&mut c, "Row 18");
+    assert_eq!(facts(&mut c)["picked"], 1);
+    tap_field(&mut c, "Name");
+    reveal_and_tap(&mut c, "Row 25");
+    assert_eq!(facts(&mut c)["picked"], 2);
+}
+
+#[test]
+fn a_reveal_of_what_no_scroll_frees_says_what_takes_the_touch() {
+    let (_app, mut c) = phone(false);
+    let reveal = json!({ "op": "reveal", "name": "Save" });
+    let why = c.refused(reveal, ErrorKind::BadRequest).text;
+    assert!(why.contains("lies under the button bar"), "{why}");
+}
