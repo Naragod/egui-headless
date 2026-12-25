@@ -20,6 +20,9 @@ use serde_json::{Value, json};
 const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const TOKEN: &str = "secret";
 const REPLY_WAIT: Duration = Duration::from_secs(30);
+/// How long a server and its apps have to end. Windows gives an app that pays no heed to its
+/// stdin closing 3 s before the kill, and macOS and Linux 1 s.
+const END_WAIT: Duration = Duration::from_secs(if cfg!(windows) { 8 } else { 3 });
 /// Runs this test binary's `fake_app_main` alone.
 const FAKE_APP_ARGS: [&str; 6] = [
     "fake_app_main",
@@ -40,6 +43,10 @@ fn fake_app_main() {
         return;
     }
     let env = |name: &str| std::env::var(name).ok();
+    if env("FAKE_SLEEP").is_some() {
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
     if env("FAKE_EXIT").is_some() {
         eprintln!("error: could not compile `fake` due to 1 previous error");
         std::process::exit(3);
@@ -56,14 +63,15 @@ fn fake_app_main() {
         std::thread::sleep(Duration::from_millis(ms));
     }
     if let Some(file) = env("FAKE_PIDS") {
-        // A grandchild that ignores stdin, so only a process-group kill can end it. It is never
+        // A grandchild that ignores stdin, so only a kill of all the app started ends it. It is never
         // waited on: it must outlive this process for the kill tests to mean anything.
         #[allow(clippy::zombie_processes)]
-        let grandchild = Command::new("sleep")
-            .arg("30")
+        let grandchild = Command::new(std::env::current_exe().expect("exe"))
+            .args(FAKE_APP_ARGS)
+            .env("FAKE_SLEEP", "1")
             .stdin(Stdio::null())
             .spawn()
-            .expect("sleep");
+            .expect("grandchild");
         std::fs::write(file, format!("{} {}", std::process::id(), grandchild.id())).expect("pids");
     }
     // A real app exits when stdin closes; FAKE_IGNORE_STDIN makes one that only a signal ends.
@@ -236,7 +244,13 @@ struct Mcp {
 
 impl Mcp {
     fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_egui-headless-mcp"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_egui-headless-mcp"));
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP,
+        );
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -399,22 +413,57 @@ fn run_fake_app(ready_file: &std::path::Path) -> Child {
     app
 }
 
-fn pid_alive(pid: i32) -> bool {
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    // SAFETY: OpenProcess takes plain integers; a handle it opens is owned here alone, and stays
+    // open across the wait.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let process = OwnedHandle::from_raw_handle(handle);
+        WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT
+    }
+}
+
+/// Asks the server to end as its system does: a signal, or Ctrl-Break on Windows.
+#[cfg(unix)]
+fn ask_to_end(server: &Child) {
+    // SAFETY: plain integers; the pid is our own child.
+    unsafe { libc::kill(server.id() as i32, libc::SIGTERM) };
+}
+
+#[cfg(windows)]
+fn ask_to_end(server: &Child) {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    // SAFETY: plain integers; the server leads a process group of its own.
+    let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, server.id()) };
+    assert!(sent != 0, "{}", std::io::Error::last_os_error());
 }
 
 /// Asserts an app and the child it started both end soon after `cause`.
-fn assert_gone((app, grandchild): (i32, i32), cause: &str) {
+fn assert_gone((app, grandchild): (u32, u32), cause: &str) {
     assert_pid_gone(app, cause);
     assert_pid_gone(grandchild, cause);
 }
 
-fn read_pids(file: &std::path::Path) -> (i32, i32) {
+fn read_pids(file: &std::path::Path) -> (u32, u32) {
     let text = std::fs::read_to_string(file).expect("pids file");
     let mut parts = text
         .split_whitespace()
-        .map(|p| p.parse::<i32>().expect("pid"));
+        .map(|p| p.parse::<u32>().expect("pid"));
     (
         parts.next().expect("app pid"),
         parts.next().expect("grandchild pid"),
@@ -538,12 +587,14 @@ fn drives_the_fake_app_through_the_tools() {
     args["cwd"] = json!(dir.path().display().to_string());
     let started = mcp.call("app_start", args);
     let started_text = text(&started);
-    let cwd = dir.path().canonicalize().expect("dir");
     assert!(started_text.contains(r#"size "800x600""#), "{started_text}");
-    assert!(
-        started_text.contains(&format!("cwd {}", cwd.display())),
-        "{started_text}"
-    );
+    // Either side may spell the temp folder its own way.
+    let cwd = started_text
+        .split("cwd ")
+        .nth(1)
+        .and_then(|t| t.lines().next());
+    let cwd = PathBuf::from(cwd.expect("a cwd")).canonicalize();
+    assert_eq!(cwd.ok(), dir.path().canonicalize().ok(), "{started_text}");
     assert!(
         !is_error(&started) && started_text.starts_with("ready: fake"),
         "{started_text}"
@@ -1048,7 +1099,7 @@ fn an_app_on_an_older_crate_still_gets_the_steps_named() {
 }
 
 /// The pid in a "ready: name (pid N)" reply.
-fn ready_pid(result: &Value) -> i32 {
+fn ready_pid(result: &Value) -> u32 {
     let body = text(result);
     let pid = body
         .split("(pid ")
@@ -1058,8 +1109,8 @@ fn ready_pid(result: &Value) -> i32 {
     pid.parse().expect("pid")
 }
 
-fn assert_pid_gone(pid: i32, cause: &str) {
-    let gone = poll_until(Duration::from_secs(3), || !pid_alive(pid));
+fn assert_pid_gone(pid: u32, cause: &str) {
+    let gone = poll_until(END_WAIT, || !pid_alive(pid));
     assert!(gone, "app {pid} outlived {cause}");
 }
 
@@ -1197,15 +1248,37 @@ fn a_signal_to_the_server_kills_its_apps() {
     );
     let pids = read_pids(&pids_file);
     let logs = log_folder(&text(&mcp.call("app_list", json!({}))));
-    // SAFETY: plain integers; the pid is our own child.
-    unsafe { libc::kill(mcp.child.id() as i32, libc::SIGTERM) };
+    ask_to_end(&mcp.child);
     assert_gone(pids, "the server");
     // stdin stays open: the server must exit on the signal alone.
-    let exited = poll_until(Duration::from_secs(3), || {
-        mcp.child.try_wait().expect("wait").is_some()
-    });
+    let exited = poll_until(END_WAIT, || mcp.child.try_wait().expect("wait").is_some());
     assert!(exited, "the server outlived a signal with stdin open");
     assert!(!logs.exists(), "{} outlived the server", logs.display());
+}
+
+/// A server that is killed runs no code of its own, so what ends the app is its stdin closing.
+#[test]
+fn killing_the_server_outright_ends_its_app() {
+    let mut mcp = Mcp::start();
+    let pid = ready_pid(&mcp.call("app_start", fake(json!({}))));
+    assert!(pid_alive(pid));
+    mcp.child.kill().expect("kill");
+    assert_pid_gone(pid, "the server");
+}
+
+/// On Windows the job ends with the server too, and takes what pays no heed to stdin.
+#[cfg(windows)]
+#[test]
+fn killing_the_server_outright_ends_its_app_and_the_apps_child() {
+    let dir = tempfile::tempdir().expect("dir");
+    let pids_file = dir.path().join("pids");
+    let mut mcp = Mcp::start();
+    let args = json!({"FAKE_PIDS": pids_file.display().to_string(), "FAKE_IGNORE_STDIN": "1"});
+    ok(mcp.call("app_start", fake(args)));
+    let pids = read_pids(&pids_file);
+    assert!(pid_alive(pids.0) && pid_alive(pids.1));
+    mcp.child.kill().expect("kill");
+    assert_gone(pids, "the server");
 }
 
 /// The log folder an `app_list` line names.
