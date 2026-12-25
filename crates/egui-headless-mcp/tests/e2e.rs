@@ -1923,7 +1923,7 @@ fn saved_demo(dir: &std::path::Path, change: impl FnOnce(&mut Value)) -> PathBuf
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/saved");
     let text = std::fs::read_to_string(folder.join("demo.json")).expect("read");
     let mut test: Value = serde_json::from_str(&text).expect("json");
-    test["app"]["cwd"] = json!(folder.display().to_string());
+    test["app"]["cwd"] = json!(folder.join("../../../..").display().to_string());
     change(&mut test);
     let file = dir.join("changed.json");
     std::fs::write(&file, test.to_string()).expect("write");

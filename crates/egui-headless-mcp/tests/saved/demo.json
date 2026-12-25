@@ -1,5 +1,5 @@
 {
-  "app": { "command": "cargo", "args": ["run", "-p", "egui-headless", "--example", "demo"] },
+  "app": { "command": "cargo", "args": ["run", "--example", "demo"], "cwd": "../../../.." },
   "screens": ["mac", "windows-125"],
   "steps": [
     { "tool": "ui_type_text", "name": "New task", "text": "Feed the cat" },
