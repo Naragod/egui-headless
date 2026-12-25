@@ -24,8 +24,6 @@ pub(crate) struct ScrollPlace {
     pub most: Vec2,
     /// The ids of the scroll areas it sits in.
     pub within: Vec<egui::Id>,
-    /// Some of it is in view.
-    pub shows: bool,
     /// The wheel can turn it: it is enabled, and no modal lies over it.
     pub turns: bool,
 }
@@ -59,7 +57,6 @@ pub(crate) fn scroll_places(ctx: &egui::Context) -> Option<Vec<ScrollPlace>> {
     let pointer = pointer_layers(ctx);
     for ((p, bar), within) in places.iter_mut().zip(bars).zip(within) {
         p.within = within;
-        p.shows = bar.is_none_or(|b| b.interact_rect.is_positive());
         p.turns = bar.is_none_or(|b| b.enabled && pointer.modal_over(b.layer_id).is_none());
     }
     Some(places)
@@ -73,7 +70,6 @@ fn place(id: egui::Id, state: &scroll_area::State) -> Option<ScrollPlace> {
         offset: state.unclamped_offset(),
         most: saved.max_offset,
         within: Vec::new(),
-        shows: true,
         turns: true,
     })
 }
@@ -233,7 +229,7 @@ pub(crate) fn scrolled(before: &[ScrollPlace], after: &[ScrollPlace], s: &Scene)
             now: now.clone(),
             // A list pulled past its end springs back, and that moves no row for good.
             moved: was.map_or(Vec2::ZERO, |was| now.past() - was.past()),
-            shown: Some(shown).filter(|r| now.shows && r.is_positive()),
+            shown: Some(shown).filter(Rect::is_positive),
             container: view.map(|v| v.container.clone()).unwrap_or_default(),
             lost,
         }
