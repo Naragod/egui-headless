@@ -1,7 +1,7 @@
 //! Paint as text runs, fills, and marks: what each shape draws, and whether it draws at all.
 
-use super::words::is_zero_width;
 use super::{Fill, FillKind, GlyphCheck, Section, TextRun};
+use crate::text::is_zero_width;
 use ahash::AHashMap as HashMap;
 use egui::emath::TSTransform;
 use egui::epaint::{ClippedShape, Galley, Shape, TextShape};

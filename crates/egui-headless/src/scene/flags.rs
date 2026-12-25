@@ -2,13 +2,14 @@
 
 use super::grid::Grid;
 use super::viewports::viewport_of;
-use super::words::words;
+use super::words::{is_private_use, words};
 use super::write::place;
 use super::{
     Blocked, COVERED_READ, Fill, FillKind, Flag, Fold, Scene, Section, TextRun, Tooltip, Widget,
     align, cover, tooltip,
 };
 use crate::protocol::Severity;
+use crate::text::is_zero_width;
 use egui::{Color32, Pos2, Rect};
 
 /// Text this size or larger is "large" in WCAG terms (18 pt is 24 px), with a lower floor.
@@ -318,16 +319,13 @@ fn floor_for(text: &str, size: f32) -> f32 {
     }
 }
 
-/// One mark that is no letter or digit, like a cross, or marks of an icon font, which has
-/// them in Unicode's private places. A mark may carry a selector that picks its drawn form.
+/// One mark that is no letter or digit, like a cross, or marks of an icon font.
 fn is_icon(text: &str) -> bool {
-    let is_selector = |c: &char| matches!(c, '\u{FE00}'..='\u{FE0F}');
-    let is_private = |c: &char| matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}');
-    let marks: Vec<char> = text.trim().chars().filter(|c| !is_selector(c)).collect();
-    match marks.as_slice() {
+    let marks = text.trim().chars().filter(|c| !is_zero_width(*c));
+    match marks.collect::<Vec<char>>().as_slice() {
         [] => false,
         [one] => !one.is_alphanumeric(),
-        many => many.iter().all(is_private),
+        many => many.iter().all(|c| is_private_use(*c)),
     }
 }
 

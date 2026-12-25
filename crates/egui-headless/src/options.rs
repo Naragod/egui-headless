@@ -1,18 +1,13 @@
 //! Start-up settings: defaults, then what the app's code sets, then the environment.
 
-use crate::protocol::{SIZE_ENV, SURFACE_ENV, Surface};
+use crate::protocol::{PIXELS_PER_POINT_ENV, SIZE_ENV, SURFACE_ENV, Surface, THEME_ENV};
 use crate::surface;
 use std::net::SocketAddr;
 
-/// Points to pixels, like `2` for a Retina screen.
-pub const PIXELS_PER_POINT_ENV: &str = "EGUI_HEADLESS_PIXELS_PER_POINT";
 /// Where the server listens, like `127.0.0.1:7878`. Loopback only.
 pub const ADDR_ENV: &str = "EGUI_HEADLESS_ADDR";
 /// The token every request must carry.
 pub const TOKEN_ENV: &str = "EGUI_HEADLESS_TOKEN";
-/// The host's light or dark mode as the app sees it: `light` or `dark`.
-pub const THEME_ENV: &str = "EGUI_HEADLESS_THEME";
-
 /// `none` runs a phone or tablet with no bars and no keyboard.
 pub const BARS_ENV: &str = "EGUI_HEADLESS_BARS";
 

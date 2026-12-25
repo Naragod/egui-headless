@@ -3,9 +3,10 @@
 use super::cover::keyboard_words;
 use super::fold::flag_lines;
 use super::refs::{ROW_BAND, TALL};
-use super::words::{holds_whole, holds_words, words, words_in};
+use super::words::{holds_whole, words, words_in};
 use super::{CoverKind, Filter, Flag, Scene, Viewport, Widget, tooltip};
 use crate::protocol::Format;
+use crate::text::holds_words;
 use ahash::AHashSet as HashSet;
 use egui::{LayerId, Rect, Vec2};
 use std::fmt::Write as _;

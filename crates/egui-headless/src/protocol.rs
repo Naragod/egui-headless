@@ -14,6 +14,10 @@ pub const READY_ENV: &str = "EGUI_HEADLESS_READY";
 pub const SIZE_ENV: &str = "EGUI_HEADLESS_SIZE";
 /// The system and screen a run tests, by a [`Surface`]'s name.
 pub const SURFACE_ENV: &str = "EGUI_HEADLESS_SURFACE";
+/// Points to pixels, like `2` for a Retina screen.
+pub const PIXELS_PER_POINT_ENV: &str = "EGUI_HEADLESS_PIXELS_PER_POINT";
+/// The host's light or dark mode as the app sees it: `light` or `dark`.
+pub const THEME_ENV: &str = "EGUI_HEADLESS_THEME";
 /// The wire version in [`Ready::egui_headless`]; a mismatch refuses to attach.
 pub const PROTOCOL_VERSION: u32 = 1;
 
