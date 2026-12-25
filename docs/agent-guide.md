@@ -620,7 +620,7 @@ tests/ui/add.json
 
 The Mac and Windows screens fail on the box with no name. The phone fails since its Add button lies past the right edge, where no finger can get to it. Each fault is one line, with the screens that showed it.
 
-It exits with 0 when every screen passed, 1 when one failed, and 2 when a file is wrong. A wrong file stops the run before any app starts.
+It exits with 0 when every screen passed, 1 when one failed, and 2 when a file is wrong. A wrong step or screen in any file stops the run before an app starts.
 
 **Screens.** Leave `screens` out to run all nine:
 
@@ -638,17 +638,17 @@ Or describe your own: `{"name": "wide", "surface": "windows", "size": [1920, 108
 - Give names. A ref is refused, since it can change from run to run.
 - The control is brought into view first. The test turns each list the control sits in, and looks down a list that lays out only the rows in view. Here the name must be the whole name, not a part of it.
 - `ui_click` is a tap on a phone or tablet, and a right click there is a hold. On a Mac, a tap is a click.
-- `"only": ["mac", "windows"]` runs a step on those screens alone. It takes a screen's name or a surface. An act the screen has no pointer for, like a hover on a phone, has to have it. So does a point, like `x` and `y`, which differs from screen to screen.
+- `"only": ["mac", "windows"]` runs a step on those screens alone. It takes a screen's name or a surface: `mac` means every Mac screen, `mac-light` that one alone. A step that no screen here runs gets a note. An act the screen has no pointer for, like a hover on a phone, has to have it. So does a point, like `x` and `y`, which differs from screen to screen.
 
-**What fails a screen.** A step that fails ends it. The test also reads the screen before the first step and after each one, and an `error` flag in any read fails the screen. A `warn` is printed and fails nothing; a `note` is left out. An `error` seen while the screen still moves counts as a `warn`, as it may be half way through a fade.
+**What fails a screen.** A step that fails ends it. The test also reads the screen before the first step and after each one, and an `error` flag in any read fails the screen. A `warn` is printed and fails nothing; a `note` is left out. While the screen still moves, an `error` that may pass with the move, like a faint word half way through a fade, counts as a `warn` and says so. A page whose spinner never stops stays that way, so read those lines. A panic on any of the app's threads fails the screen too, though no row shows it.
 
-`allow` lets a fault pass: its kind, then words from its line, like `"LOW_CONTRAST v0.1"`. A line that let nothing pass is named, so you can take it out.
+`allow` lets a fault pass: its kind, then whole words from its line, like `"LOW_CONTRAST v0.1"`. A line that let nothing pass is named, so you can take it out.
 
-Two more warnings are about the test itself. One names an act that changed nothing. The other names a wait for words that showed before the act ahead of it. That wait proves nothing: "Feed the cat" is in the text field once you type it, so the wait above asks for a `label`.
+Two more warnings are about the test itself. One names an act that changed nothing. The other names a wait for words that showed before the act ahead of it. That wait proves nothing about the act: "Feed the cat" is in the text field once you type it, so the wait above asks for a `label`.
 
 **Data.** Each screen gets an empty folder of its own. `{scratch}` in `args` or `env` becomes its path: `"env": {"MY_APP_DATA": "{scratch}"}`. An app that saves to disk should keep its files there, or one run changes the next. Never point a test at real data.
 
-Paths in the file, like `cwd`, start at the file's own folder. The app may take 10 minutes to build. A shell with an `EGUI_HEADLESS_` setting of its own is refused, since each app would take it up.
+Paths in the file, like `cwd` or a file to drop, start at the file's own folder. A `command` given as a path, like `bin/todo`, starts at `cwd` when there is one. With no `cwd` the app runs where you ran the test. The app may take 10 minutes to build. A shell with an `EGUI_HEADLESS_` setting of its own is refused, since each app would take it up.
 
 ## Pictures
 
