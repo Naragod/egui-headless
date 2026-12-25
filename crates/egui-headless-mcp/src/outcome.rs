@@ -76,6 +76,20 @@ pub fn wait_line(index: usize, text: &str, reply: &str) -> Option<String> {
     Some(act_lines(index, reply).map_or(line.clone(), |said| format!("{said}\n{line}")))
 }
 
+/// What a scroll or swipe of a batch that read nothing back moved, as `step 2: the list ...`,
+/// after what else it said; from an app on an older crate, whose status says no more, that
+/// alone.
+pub fn scroll_line(index: usize, reply: &str) -> Option<String> {
+    let status = reply.lines().last()?;
+    let moved = [" · the list at ", " · no list moved"]
+        .iter()
+        .find_map(|start| status.find(start))
+        .map(|at| status[at..].trim_start_matches(" · "))
+        .map(|line| format!("step {}: {line}", index + 1));
+    let lines: Vec<String> = act_lines(index, reply).into_iter().chain(moved).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub fn fail_result(fail: Fail) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(format!(
         "{}: {}",
@@ -360,5 +374,23 @@ mod tests {
         let reply = with_lines_ahead(Reply::ok(1, "scene 3 since 2"), &lines);
         assert_eq!(reply.text, "step 1 focus none\nscene 3 since 2");
         assert_eq!(with_lines_ahead(Reply::ok(1, "x"), &[]).text, "x");
+    }
+
+    #[test]
+    fn a_scroll_inside_a_batch_says_what_it_moved_after_its_notes() {
+        let moved = "the list at y0-480 @0-100 moved 80 pt down, 20 pt to go";
+        let status = format!("ok · scene 4 · settled · {moved}");
+        let step = format!("step 2: {moved}");
+        assert_eq!(scroll_line(1, &status), Some(step.clone()));
+        let noted = format!("note: swipe again\n{status}");
+        let both = format!("step 2: note: swipe again\n{step}");
+        assert_eq!(scroll_line(1, &noted), Some(both));
+        let none = "ok · scene 4 · settled · no list moved; none in view scrolls";
+        let said = scroll_line(0, none);
+        assert_eq!(
+            said.as_deref(),
+            Some("step 1: no list moved; none in view scrolls")
+        );
+        assert_eq!(scroll_line(0, "ok · scene 4 · settled"), None);
     }
 }

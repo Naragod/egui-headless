@@ -17,8 +17,8 @@ use crate::apps::{App, Apps};
 use crate::args::*;
 use crate::batch::{BatchArgs, batch_read, batch_requests};
 use crate::outcome::{
-    After, Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, step_fail,
-    text_result, wait_line, with_lines_ahead,
+    After, Fail, act_lines, fail_result, key_stop, reply_fail, reply_result, scroll_line,
+    step_fail, text_result, wait_line, with_lines_ahead,
 };
 use crate::schema::{check_names, slim_schema};
 
@@ -50,6 +50,7 @@ fn step_said(index: usize, request: &Request, reply: &str) -> Option<String> {
         Request::WaitFor { text, .. } | Request::WaitGone { text, .. } => {
             wait_line(index, text, reply)
         }
+        Request::Scroll { .. } | Request::Swipe { .. } => scroll_line(index, reply),
         _ => act_lines(index, reply),
     }
 }
