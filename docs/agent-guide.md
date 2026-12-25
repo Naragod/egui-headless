@@ -586,6 +586,70 @@ saved /tmp/s.json · scene 3 · settled · 275 widgets, 1 list, 15 flags
 - `path` goes with no `root`, `region`, `format`, `full`, or `min_severity`. Filter the file.
 - The refs in the file work in the next call. The next diff still runs from your last read.
 
+## Saved tests
+
+A saved test is a file of steps that runs with no agent. Once you have walked a feature by hand, save the walk. It then runs on every screen the app ships for, on your machine or on GitHub:
+
+```sh
+egui-headless-mcp test tests/ui            # a file, or a folder of .json files
+```
+
+```json
+{
+  "app": { "command": "cargo", "args": ["run", "--example", "demo"] },
+  "screens": ["mac", "windows-125", "phone"],
+  "steps": [
+    { "tool": "ui_type_text", "name": "New task", "text": "Feed the cat" },
+    { "tool": "ui_click", "name": "Add" },
+    { "tool": "ui_wait_for", "text": "Feed the cat", "role": "label" }
+  ],
+  "allow": ["LOW_CONTRAST v0.1"]
+}
+```
+
+```
+tests/ui/add.json
+  FAIL  mac: 2 reads showed an error below
+  FAIL  windows-125: 2 reads showed an error below
+  FAIL  phone: step 2 ui_click "Add": bad_request: w5ri568 button "Add" is out of view; scroll or resize first
+  error UNLABELLED clickable wsdtc4n checkbox y86 @8-28 has no name or words · mac, windows-125
+  error CUT "Urgent" shows 25 of 41 pt wide ("Urge") · phone
+  ...
+1 test, 3 screens: 3 failed, 7 faults
+```
+
+The Mac and Windows screens fail on the box with no name. The phone fails since its Add button lies past the right edge, where no finger can get to it. Each fault is one line, with the screens that showed it.
+
+It exits with 0 when every screen passed, 1 when one failed, and 2 when a file is wrong. A wrong file stops the run before any app starts.
+
+**Screens.** Leave `screens` out to run all nine:
+
+| Name | What it is |
+|---|---|
+| `mac`, `mac-light`, `mac-small` | Dark mode, light mode, and an 800 x 600 window |
+| `windows`, `windows-125`, `windows-150` | A scale of 100%, 125%, and 150% |
+| `phone`, `phone-sideways` | Upright, and 780 x 360 |
+| `tablet` | Upright |
+
+Or describe your own: `{"name": "wide", "surface": "windows", "size": [1920, 1080], "scale": 1.5, "theme": "light"}`. Each screen gets a fresh start of the app, one after the other.
+
+**Steps** are the steps `ui_batch` takes, and two more: `app_command`, and `reveal {"name": "..."}`, which brings a control into view and leaves it there.
+
+- Give names. A ref is refused, since it can change from run to run.
+- The control is brought into view first. The test turns each list the control sits in, and looks down a list that lays out only the rows in view. Here the name must be the whole name, not a part of it.
+- `ui_click` is a tap on a phone or tablet, and a right click there is a hold. On a Mac, a tap is a click.
+- `"only": ["mac", "windows"]` runs a step on those screens alone. It takes a screen's name or a surface. An act the screen has no pointer for, like a hover on a phone, has to have it. So does a point, like `x` and `y`, which differs from screen to screen.
+
+**What fails a screen.** A step that fails ends it. The test also reads the screen before the first step and after each one, and an `error` flag in any read fails the screen. A `warn` is printed and fails nothing; a `note` is left out. An `error` seen while the screen still moves counts as a `warn`, as it may be half way through a fade.
+
+`allow` lets a fault pass: its kind, then words from its line, like `"LOW_CONTRAST v0.1"`. A line that let nothing pass is named, so you can take it out.
+
+Two more warnings are about the test itself. One names an act that changed nothing. The other names a wait for words that showed before the act ahead of it. That wait proves nothing: "Feed the cat" is in the text field once you type it, so the wait above asks for a `label`.
+
+**Data.** Each screen gets an empty folder of its own. `{scratch}` in `args` or `env` becomes its path: `"env": {"MY_APP_DATA": "{scratch}"}`. An app that saves to disk should keep its files there, or one run changes the next. Never point a test at real data.
+
+Paths in the file, like `cwd`, start at the file's own folder. The app may take 10 minutes to build. A shell with an `EGUI_HEADLESS_` setting of its own is refused, since each app would take it up.
+
 ## Pictures
 
 `ui_screenshot` takes `region`, `[x, y, width, height]` in points, for the part you need, and `scale`, at most 4, like `0.5` for half the width and height. A picture costs about its pixels over 750 in tokens: the whole 1280x780 window about 1,300, a 300x200 card about 80. `path` saves it, and makes the folders it names, with no image tokens.

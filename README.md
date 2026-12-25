@@ -136,6 +136,27 @@ Each read ends with flags. A flag names a fault in the layout.
 
 The flags check the layout. A wrong number, like a total that adds up wrong, gets past them. The agent checks the words for that.
 
+## Save a test
+
+Save the steps of a walk in a file, and run it with no agent, on your machine or on GitHub:
+
+```json
+{
+  "app": { "command": "cargo", "args": ["run"] },
+  "steps": [
+    { "tool": "ui_type_text", "name": "New task", "text": "Feed the cat" },
+    { "tool": "ui_click", "name": "Add" },
+    { "tool": "ui_wait_for", "text": "Feed the cat", "role": "label" }
+  ]
+}
+```
+
+```sh
+egui-headless-mcp test tests/ui
+```
+
+It runs the steps on nine screens: Mac, Windows, phone, and tablet, light and dark, small and scaled up. It lists each fault once, with the screens that show it. The [guide](docs/agent-guide.md#saved-tests) shows how to write one.
+
 ## Learn more
 
 [`docs/agent-guide.md`](docs/agent-guide.md) holds the rest. It shows how to read a diff, what each error means, and what each read costs. It walks the demo, and drives an app with no MCP client.

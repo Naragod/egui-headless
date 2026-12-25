@@ -43,6 +43,21 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - `app not told`: the app does not know where the bars are, as stock egui 0.38 on Android. If its phone build does tell egui, add `.knows_safe_area()` to the headless app and lay out in `ctx.content_rect()`.
 - Test each page on each surface the app ships for. A pass on `mac` says nothing about a phone.
 
+## Save the walk as a test
+
+Once a walk passes, save it as JSON, and run it on every screen with `egui-headless-mcp test FILE_OR_FOLDER`:
+
+```json
+{ "app": {"command": "cargo", "args": ["run"], "env": {"MY_APP_DATA": "{scratch}"}},
+  "steps": [{"tool": "ui_type_text", "name": "New task", "text": "Milk"}, {"tool": "ui_click", "name": "Add"},
+            {"tool": "ui_wait_for", "text": "Milk", "role": "label"}] }
+```
+
+- No `screens` means nine: Mac, Windows, phone, and tablet. Steps are `ui_batch` steps with whole names, no refs. A click is a tap on a phone, and a control out of view is scrolled to first.
+- `"only": ["mac"]` on a step a phone cannot do, like a hover. `"allow": ["LOW_CONTRAST v0.1"]` lets a known fault pass.
+- `{scratch}` is an empty folder for each screen. Keep the app's files there, never real data.
+- It fails on a step that fails, and on any `error` flag. Fix the page before you reach for `allow`.
+
 ## Rules of thumb
 
 - A wrong number looks fine to the flags. Work out what a count or total should be and compare.
@@ -52,6 +67,7 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 - Rows under an open tooltip read `(covered)` but raise no flag. `COVERED` on a tooltip means it hides what it is shown for, like a card over the bar it explains: a real fault.
 - Charts: painted words read as `text "Rent" @966-994` rows, and filled bars and slices as `shape 40x100 "" @920-960` (width x height, then edges). Aim a hover at a shape by `x` and `y`; a slice's box is not the slice.
 - Long words cut at 100 characters with `[...]`; `"full": true` on `ui_scene` or `ui_find` prints them whole.
+- Flags with one cause share a line: `9 in all, w78xji6 y86 @8-28, ..., and 6 more`. `"full": true` lists each.
 - `ui_edges` lists the left and right edges boxes share and calls out a near miss: an edge a few points off a column.
 - `(faded)` words were faded by a hover on purpose; they skip the contrast check.
 - `(hidden)` rows are scrolled out. Scroll first: `ui_scroll {"ref": "...", "dy": -300}`. A click on a hidden, covered, or disabled ref is refused.
@@ -67,7 +83,6 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 
 ## Errors
 
-- Flags with one cause share a line: `9 in all, w78xji6 y86 @8-28, ..., and 6 more`. `"full": true` lists each.
 Each failure starts with its kind.
 
 | Kind | Do |
