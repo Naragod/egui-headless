@@ -171,24 +171,14 @@ fn read_chunk(path: &Path, since: Option<u64>) -> std::io::Result<logs::Chunk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::helper;
     use std::time::Duration;
-
-    /// A shell that exits at once.
-    fn quick() -> Launch {
-        let spec = Spec {
-            command: "sh".into(),
-            args: vec!["-c".into(), "exit 0".into()],
-            ..Default::default()
-        };
-        Launch::start(spec).expect("start")
-    }
 
     #[test]
     fn a_missing_folder_is_named_when_a_start_fails() {
         let spec = Spec {
-            command: "true".into(),
             cwd: Some("/no/such/folder".into()),
-            ..Default::default()
+            ..helper::spec("exit 0")
         };
         let fail = Launch::start(spec).err().expect("must fail");
         assert_eq!(fail.kind, "spawn_failed");
@@ -197,12 +187,27 @@ mod tests {
 
     #[test]
     fn the_leader_exit_is_seen_before_it_is_reaped() {
-        let launch = quick();
+        let launch = Launch::start(helper::spec("exit 0")).expect("start");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !launch.tree.leader_exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(launch.tree.leader_exited(), "still unseen after its exit");
         assert!(launch.exit_status().is_some(), "left to reap");
+        assert!(!process::pid_alive(launch.tree.id()), "reads as alive");
+    }
+
+    #[test]
+    fn what_the_leader_leaves_running_is_killed() {
+        let mut spec = helper::spec("start;exit 3");
+        spec.env.insert(helper::CHILD.into(), "sleep 30000".into());
+        let launch = Launch::start(spec).expect("start");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !launch.is_done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(launch.is_done(), "its child outlived it");
+        let code = launch.exit_status().and_then(|exit| exit.code());
+        assert_eq!(code, Some(3), "the leader's own code");
     }
 }
