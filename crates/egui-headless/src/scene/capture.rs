@@ -70,6 +70,9 @@ pub struct FrameCapture {
     pub hover: Option<Pos2>,
     /// What the device lays over the window, the one that takes a touch first.
     pub covers: Vec<Cover>,
+    /// How many of Android's dp a point is, on a run that a finger alone acts on: egui's zoom
+    /// factor. Without it no control reads as too small for a finger.
+    pub finger: Option<f32>,
 }
 
 impl FrameCapture {
@@ -90,6 +93,7 @@ impl FrameCapture {
             tooltips: tooltip_layers(ctx),
             hover: ctx.pointer_hover_pos(),
             covers: Vec::new(),
+            finger: None,
         }
     }
 

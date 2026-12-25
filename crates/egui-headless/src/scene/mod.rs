@@ -16,6 +16,7 @@ mod paint;
 mod pointer;
 mod refs;
 mod scrolled;
+mod targets;
 #[cfg(test)]
 mod tests;
 mod tooltip;
@@ -99,9 +100,9 @@ pub struct Widget {
     /// egui hands it a click on its box: a control, or words the reader may select, which
     /// take a click though they are no control.
     pub takes_click: bool,
-    /// Every run of its words is faded under a live hover, as [`TextRun::faded`] says.
     /// Its words are read off its paint alone: a screen reader hears no name.
     pub unspoken: bool,
+    /// Every run of its words is faded under a live hover, as [`TextRun::faded`] says.
     pub faded: bool,
     /// The runs of words a control draws, left to right, when it draws two or more, like a
     /// row that is one button: each run's words and its left and right edges.
@@ -326,6 +327,9 @@ pub fn build_with(frame: &FrameCapture, book: &mut RefBook) -> Scene {
     }
     scene.flags = flags::all(&scene, &shares, &caught, &blocked);
     scene
+        .flags
+        .extend(targets::small_targets(&scene, frame.finger));
+    scene
 }
 
 impl TextRun {
@@ -374,11 +378,11 @@ impl Widget {
             by_order: false,
             row_box: None,
             takes_click: false,
+            unspoken: false,
             faded: false,
             parts: Vec::new(),
         }
     }
-            unspoken: false,
 
     fn is_window(&self) -> bool {
         matches!(self.role.as_str(), "window" | "dialog")

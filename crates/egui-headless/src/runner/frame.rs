@@ -238,6 +238,7 @@ impl<A: eframe::App> Runner<A> {
             tooltips: scene::tooltip_layers(&self.ctx),
             hover: self.ctx.pointer_hover_pos(),
             covers: self.covers(),
+            finger: (self.pointers() == [Pointer::Finger]).then(|| self.ctx.zoom_factor()),
         };
         let scene = scene::build_with(&capture, &mut self.book);
         out.shapes = capture.shapes;

@@ -62,6 +62,7 @@ pub(super) enum Kind {
     Placeholder,
     HoverWall,
     UnderBars,
+    SmallTarget,
 }
 
 impl Kind {
@@ -80,6 +81,7 @@ impl Kind {
             Self::Placeholder => "PLACEHOLDER",
             Self::HoverWall => "HOVER_WALL",
             Self::UnderBars => "UNDER_BARS",
+            Self::SmallTarget => "SMALL_TARGET",
         }
     }
 }
@@ -96,7 +98,7 @@ pub(super) fn flag(severity: Severity, kind: Kind, detail: String, refs: Vec<Str
 
 impl Flag {
     /// Joins others of the same cause on one line.
-    fn folding(self, what: impl Into<String>, who: String) -> Self {
+    pub(super) fn folding(self, what: impl Into<String>, who: String) -> Self {
         let what = what.into();
         Self {
             fold: Some(Fold { what, who }),
@@ -316,9 +318,6 @@ fn floor_for(text: &str, size: f32) -> f32 {
     }
 }
 
-/// The WCAG 2.1 contrast ratio of two opaque colours.
-fn contrast(a: Color32, b: Color32) -> f32 {
-    let (x, y) = (luminance(a), luminance(b));
 /// One mark that is no letter or digit, like a cross, or marks of an icon font, which has
 /// them in Unicode's private places. A mark may carry a selector that picks its drawn form.
 fn is_icon(text: &str) -> bool {
@@ -332,6 +331,9 @@ fn is_icon(text: &str) -> bool {
     }
 }
 
+/// The WCAG 2.1 contrast ratio of two opaque colours.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
@@ -418,8 +420,6 @@ fn unlabelled(s: &Scene) -> Vec<Flag> {
         .collect()
 }
 
-fn missing_glyph(s: &Scene) -> Vec<Flag> {
-    visible_texts(s)
 /// A control that paints its words and tells a screen reader none: the page looks whole, and
 /// someone who listens to it hears a control with no name.
 fn unspoken(s: &Scene) -> Vec<Flag> {
@@ -441,6 +441,8 @@ fn unspoken(s: &Scene) -> Vec<Flag> {
         .collect()
 }
 
+fn missing_glyph(s: &Scene) -> Vec<Flag> {
+    visible_texts(s)
         .filter(|t| !t.missing.is_empty())
         .map(|t| {
             let chars: Vec<String> = t
