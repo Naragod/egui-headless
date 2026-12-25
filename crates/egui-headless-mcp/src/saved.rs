@@ -627,11 +627,13 @@ mod tests {
         let spec = saved.spec(&saved.screens[0], "/s");
         assert_eq!(spec.args, ["--data", "/s/db"]);
         assert_eq!(spec.env["HOME_DIR"], "/s");
-        assert_eq!(spec.cwd.as_deref(), Some("/tests/.."));
+        assert_eq!(spec.cwd.map(PathBuf::from), Some("/tests/..".into()));
         let Request::DropFiles { paths, .. } = &saved.screens[0].acts[0].request else {
             panic!("a drop");
         };
-        assert_eq!(paths, &["/tests/cat.png", "/abs.png"]);
+        // Compared as paths, since Windows joins them by its own mark.
+        let paths: Vec<&Path> = paths.iter().map(Path::new).collect();
+        assert_eq!(paths, ["/tests/cat.png", "/abs.png"].map(Path::new));
     }
 
     #[test]
@@ -639,15 +641,21 @@ mod tests {
         let command = |app: Value| {
             let test = json!({ "app": app, "screens": ["mac"], "steps": [{ "tool": "ui_press_key", "key": "A" }] });
             let saved = parse(&test).expect("a test");
-            saved.spec(&saved.screens[0], "/s").command
+            PathBuf::from(saved.spec(&saved.screens[0], "/s").command)
         };
-        assert_eq!(command(json!({ "command": "cargo" })), "cargo");
-        assert_eq!(command(json!({ "command": "bin/todo" })), "/tests/bin/todo");
+        assert_eq!(command(json!({ "command": "cargo" })), Path::new("cargo"));
+        assert_eq!(
+            command(json!({ "command": "bin/todo" })),
+            Path::new("/tests/bin/todo")
+        );
         assert_eq!(
             command(json!({ "command": "bin/todo", "cwd": ".." })),
-            "/tests/../bin/todo"
+            Path::new("/tests/../bin/todo")
         );
-        assert_eq!(command(json!({ "command": "/bin/todo" })), "/bin/todo");
+        assert_eq!(
+            command(json!({ "command": "/bin/todo" })),
+            Path::new("/bin/todo")
+        );
     }
 
     #[test]
