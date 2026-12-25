@@ -287,7 +287,7 @@ fn low_contrast(s: &Scene) -> Vec<Flag> {
         let worst = t
             .sections
             .iter()
-            .filter_map(|c| ratio_of(c).map(|r| (r, floor_for(c.size))))
+            .filter_map(|c| ratio_of(c).map(|r| (r, floor_for(&t.text, c.size))))
             .min_by(|a, b| (a.0 / a.1).total_cmp(&(b.0 / b.1)));
         let Some((ratio, floor)) = worst else {
             continue;
@@ -307,9 +307,9 @@ fn low_contrast(s: &Scene) -> Vec<Flag> {
     out
 }
 
-/// The WCAG floor: large text needs 3:1, the rest 4.5:1.
-fn floor_for(size: f32) -> f32 {
-    match size >= LARGE_TEXT {
+/// The WCAG floor: large text and icons need 3:1, the rest 4.5:1.
+fn floor_for(text: &str, size: f32) -> f32 {
+    match size >= LARGE_TEXT || is_icon(text) {
         true => 3.0,
         false => 4.5,
     }
@@ -318,6 +318,19 @@ fn floor_for(size: f32) -> f32 {
 /// The WCAG 2.1 contrast ratio of two opaque colours.
 fn contrast(a: Color32, b: Color32) -> f32 {
     let (x, y) = (luminance(a), luminance(b));
+/// One mark that is no letter or digit, like a cross, or marks of an icon font, which has
+/// them in Unicode's private places. A mark may carry a selector that picks its drawn form.
+fn is_icon(text: &str) -> bool {
+    let is_selector = |c: &char| matches!(c, '\u{FE00}'..='\u{FE0F}');
+    let is_private = |c: &char| matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}');
+    let marks: Vec<char> = text.trim().chars().filter(|c| !is_selector(c)).collect();
+    match marks.as_slice() {
+        [] => false,
+        [one] => !one.is_alphanumeric(),
+        many => many.iter().all(is_private),
+    }
+}
+
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
