@@ -689,6 +689,15 @@ fn a_reveal_brings_a_row_clear_of_the_bars_and_the_keyboard() {
 }
 
 #[test]
+fn a_reveal_closes_the_keyboard_over_a_control_in_no_list() {
+    let (_app, mut c) = phone(false);
+    tap_field(&mut c, "Name");
+    reveal_and_tap(&mut c, "Half");
+    let f = facts(&mut c);
+    assert_eq!((&f["half"], &f["keyboard_up"]), (&json!(1), &json!(false)));
+}
+
+#[test]
 fn a_reveal_of_what_no_scroll_frees_says_what_takes_the_touch() {
     let (_app, mut c) = phone(false);
     let reveal = json!({ "op": "reveal", "name": "Save" });

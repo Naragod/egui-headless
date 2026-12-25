@@ -81,6 +81,10 @@ name = "names"
 required-features = ["runner"]
 
 [[test]]
+name = "reveal"
+required-features = ["runner"]
+
+[[test]]
 name = "scrolls"
 required-features = ["runner"]
 

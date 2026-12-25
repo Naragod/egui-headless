@@ -207,6 +207,53 @@ impl Scrolls {
                 });
                 rows(ui, 60);
             }),
+            // The same with every row of the inner list laid out, from the top of the page on
+            // or far down it.
+            "near" | "far" => self.list(ui, "outer", down().auto_shrink(false), |app, ui| {
+                let above = if app.page == "near" { 3 } else { 60 };
+                rows(ui, above);
+                let inner = down().max_height(100.0).min_scrolled_height(100.0);
+                app.list(ui, "inner", inner, |app, ui| {
+                    for i in 0..80 {
+                        app.button(ui, format!("Deep {i}"));
+                    }
+                });
+                rows(ui, 60);
+            }),
+            // It never settles.
+            "busy" => {
+                ui.spinner();
+                down()
+                    .auto_shrink(false)
+                    .show_rows(ui, ROW, 5000, |ui, shown| {
+                        for i in shown {
+                            self.button(ui, format!("Pick {i}"));
+                        }
+                    });
+            }
+            // Columns laid out as they come into view, as a wide table's are.
+            "columns" => self.list(ui, "list", ScrollArea::horizontal(), |app, ui| {
+                let (whole, _) = ui.allocate_exact_size(vec2(12_000.0, ROW), Sense::hover());
+                for i in 0..100_u8 {
+                    let left = whole.left() + 120.0 * f32::from(i);
+                    let place =
+                        egui::Rect::from_min_size(egui::pos2(left, whole.top()), vec2(100.0, ROW));
+                    if ui.is_rect_visible(place) {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+                            app.button(ui, format!("Column {i}"));
+                        });
+                    }
+                }
+            }),
+            // A modal lies over a list of buttons.
+            "behind" => {
+                self.list(ui, "page", down().auto_shrink(false), |app, ui| {
+                    for i in 0..100 {
+                        app.button(ui, format!("Pick {i}"));
+                    }
+                });
+                egui::Modal::new(egui::Id::unique("modal")).show(ui.ctx(), |ui| ui.label("Sure?"));
+            }
             // Keeps to its end, as a log does, with a button on its first row.
             "log" => {
                 let log = down().auto_shrink(false).stick_to_bottom(true);

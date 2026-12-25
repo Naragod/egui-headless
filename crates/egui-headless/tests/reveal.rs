@@ -65,8 +65,41 @@ fn a_row_in_a_list_far_down_a_list_is_found() {
 }
 
 #[test]
+fn a_row_laid_out_in_a_list_in_a_list_is_brought_into_view() {
+    for (surface, page) in [("mac", "near"), ("mac", "far"), ("phone", "far")] {
+        for name in ["Deep 3", "Deep 12", "Deep 40", "Deep 79"] {
+            assert_eq!(pressed(surface, page, name), name, "{surface} {page}");
+        }
+    }
+}
+
+#[test]
+fn a_page_that_never_settles_is_searched_and_a_search_cut_short_says_so() {
+    let (_app, mut c) = page_on("mac", "busy");
+    let r = shown(&mut c, "Pick 900");
+    c.ok(json!({ "op": "click", "target": by_ref(&r) }));
+    assert_eq!(c.command_result("pressed", json!({})), "Pick 900");
+    let short = json!({ "op": "reveal", "name": "Pick 4999", "max_ms": 500 });
+    let why = c.refused(short, ErrorKind::BadRequest).text;
+    assert!(why.contains("note: time ran out "), "{why}");
+}
+
+#[test]
 fn a_list_that_keeps_to_its_end_lets_go() {
     assert_eq!(pressed("mac", "log", "Oldest"), "Oldest");
+}
+
+#[test]
+fn a_column_not_yet_laid_out_is_found() {
+    assert_eq!(pressed("mac", "columns", "Column 70"), "Column 70");
+}
+
+#[test]
+fn a_list_behind_a_modal_does_not_move() {
+    let (_app, mut c) = page_on("mac", "behind");
+    c.refused(reveal("Pick 90"), ErrorKind::BadRequest);
+    let told = c.command_result("told", json!({}));
+    assert_eq!(told[0]["by"], json!([0.0, 0.0]), "{told}");
 }
 
 #[test]
