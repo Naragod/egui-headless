@@ -16,7 +16,7 @@ y86 | w78xji6:checkbox ""(off) @8-28 | label "Buy milk" @36-85 | label "Home" @9
 ...
 flags:
 ! error LOW_CONTRAST "v0.1 · offline · Sam Torres" 1.5:1, floor 4.5
-! error UNLABELLED clickable w78xji6 checkbox y86 @8-28 has no name or words
+! error UNLABELLED clickable checkbox with no name or words: 3 in all, w78xji6 y86 @8-28, wse3sq2 y110 @8-28, w3s7yip y136 @8-28
 ...
 ```
 
@@ -126,6 +126,7 @@ Each read ends with flags. A flag names a fault in the layout.
 | `LOW_CONTRAST` | Text too faint to read |
 | `OFFSCREEN` | Part of a widget sits past the edge of the window |
 | `UNLABELLED` | Something you can click has no name |
+| `SMALL_TARGET` | On a phone or tablet, a control too small for a finger, with another close by |
 | `MISSING_GLYPH` | A letter the font lacks, drawn as a box |
 | `MISALIGNED` | Text sits off the line its neighbors share |
 | `COVERED` | A widget hides under a window or other paint, or a tooltip hides what it is shown for |

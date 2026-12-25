@@ -67,6 +67,7 @@ Each call is a turn, and each turn reads the whole talk again. Fewer calls save 
 
 ## Errors
 
+- Flags with one cause share a line: `9 in all, w78xji6 y86 @8-28, ..., and 6 more`. `"full": true` lists each.
 Each failure starts with its kind.
 
 | Kind | Do |

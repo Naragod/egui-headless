@@ -67,8 +67,7 @@ cursor Text (was Default)
 focus none
 seen since last read: "Added: Buy milk", "Added: Pay rent", "Home 1", "keys seen: 2"
 flags:
-! new error UNLABELLED clickable w78xji6 checkbox y86 @8-28 has no name or words
-! new error UNLABELLED clickable w6hjbgw checkbox y110 @8-28 has no name or words
+! new error UNLABELLED clickable checkbox with no name or words: 2 in all, w78xji6 y86 @8-28, w6hjbgw y110 @8-28
 ```
 
 `step 2 focus none` says where focus went after the first Enter. The diff says `since 1`: it runs from your last read, here the `ui_find`. The count says `2 open`. `seen since last read` lists words that showed and went between the two reads, like the `Added:` toasts.
@@ -112,8 +111,7 @@ y110 | w6hjbgw:checkbox ""(off) @8-28 | label "Pay rent" @36-84 | label "Home" @
 ...
 flags:
 ! error LOW_CONTRAST "v0.1 · offline · Sam Torres" 1.5:1, floor 4.5
-! error UNLABELLED clickable w78xji6 checkbox y86 @8-28 has no name or words
-! error UNLABELLED clickable w6hjbgw checkbox y110 @8-28 has no name or words
+! error UNLABELLED clickable checkbox with no name or words: 2 in all, w78xji6 y86 @8-28, w6hjbgw y110 @8-28
 ```
 
 Two more faults: the footer is too faint, and the task boxes have no names. A long task name adds a third: `! warn MISALIGNED "Call the bank about the card fee" sits 2 pt below the middle of its row`.
@@ -178,7 +176,7 @@ To read a long page in one go, make the window tall, read, and put it back: `ui_
 | `region` | `[0, 0, 480, 80]` | Only widgets whose middle lies in that box: left, top, width, height |
 | `root` | `"wvfqkrj"` | Only that widget and what it holds, like one window |
 | `format` | `"table"` | One tab-separated line per widget, with the full box |
-| `full` | `true` | Words whole. Past 100 characters they are cut with `[...]` otherwise. `ui_find` takes it too |
+| `full` | `true` | Words whole. Past 100 characters they are cut with `[...]` otherwise. `ui_find` takes it too. Each flag gets a line of its own |
 
 Words drawn see-through while the pointer rests on the window, in a colour other words show at least twice as solid, read `faded`: a chart hover that fades the other bars to pick one out. They skip the contrast check, since they step back on purpose. Words on a disabled control never read faded.
 
@@ -338,7 +336,8 @@ Do not send the steps that ran again. Go on from the one that failed. `Next: ui_
 | `OVERLAP` | Two pieces of text drawn on top of each other | Fix the layout |
 | `LOW_CONTRAST` | Text too faint against its background | Darken the text or lighten the background |
 | `OFFSCREEN` | Part of a widget past the window's edge | Try a larger `ui_resize`; if the app should fit, fix the layout |
-| `UNLABELLED` | A clickable thing with no name | Give it words or a label |
+| `UNLABELLED` | A clickable thing with no name. As a `note`: its words are painted on, so you can read them here and a screen reader cannot | Give it words or a label. For the note, name it with `response.widget_info(..)` |
+| `SMALL_TARGET` | On a `phone` or `tablet` run: a control too small to hit with a finger, with another close by. `warn`: a side under 24 dp, and the two are too close. `note`: a side under 48 dp, the size Android asks for. One dp is one point, times the app's zoom | Make it larger, or give it room |
 | `MISSING_GLYPH` | A letter the font lacks | Add a font that has it |
 | `MISALIGNED` | Text off the line its neighbors share, or items in one row at different heights | Fix the alignment or the row's layout |
 | `COVERED` | A widget mostly hidden under a window or other paint, or under a box that takes its clicks and draws nothing. Controls under a modal or a pop-up's backdrop share one flag: `7 controls lie under a modal; ...`. Words drawn under later paint of their own layer, like a label under a bar: `text "Rent" y60 @966-994 40% hidden under later paint`. A tooltip, only over what it is shown for: `tooltip "Rent" covers 60% of shape 40x80 y100 @20-60, what it is shown for` | Expected while a window or modal is open; a fault if not. A tooltip over what it explains is always a fault |
@@ -347,6 +346,10 @@ Do not send the steps that ran again. Go on from the one that failed. `Next: ui_
 | `HOVER_WALL` | A tooltip of 3 or more lines of words with no column of figures, or one whose first line wraps | Cut it to a short lead, or set its figures in a column |
 
 Each flag is `error`, `warn`, or `note`. Notes are often fine.
+
+Flags with one cause share a line: `UNLABELLED clickable checkbox with no name or words: 9 in all, w78xji6 y86 @8-28, w6hjbgw y110 @8-28, wr8b2y4 y134 @8-28, and 6 more`. `ui_scene {"full": true}` lists each one, and so does the [saved scene](#a-scene-for-a-script).
+
+An icon, like a cross or a mark of an icon font, has a contrast floor of 3, where small text has 4.5.
 
 Disabled widgets, and words drawn on them, skip the contrast check, the same way the WCAG contrast rules do. So do words a hover fades, marked `faded`.
 
@@ -708,7 +711,7 @@ The demo has planted faults to find:
 |---|---|
 | The open count includes done tasks | Tick a task's box. The count stays the same. No flag catches this; you check the number |
 | The footer is too faint | `LOW_CONTRAST` on every scene |
-| The task boxes have no names | `UNLABELLED` on each task's box |
+| The task boxes have no names | `UNLABELLED`, with each task's box |
 | A task name over 30 letters sits too low | `MISALIGNED`, like "Call the bank about the card fee" after `seed` |
 | The Details hover is a wall of words | `HOVER_WALL` when you hover Details: its lead wraps |
 | The note page's button sits under the keyboard | `UNDER_BARS` on a `phone` run, after `sheet` and a tap in its field |
