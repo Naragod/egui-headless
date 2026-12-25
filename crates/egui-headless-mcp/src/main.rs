@@ -9,6 +9,7 @@ mod faults;
 mod launch;
 mod logs;
 mod outcome;
+mod process;
 mod replay;
 mod saved;
 mod schema;
@@ -19,7 +20,6 @@ use std::sync::Arc;
 
 use replay::Verdict;
 use rmcp::ServiceExt;
-use tokio::signal::unix::{SignalKind, signal};
 
 const HELP: &str = "\
 egui-headless-mcp                           serve an agent over stdin and stdout
@@ -50,6 +50,7 @@ fn asked(args: &[String]) -> Asked {
 }
 
 fn main() {
+    process::keep_stdio_private();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match asked(&args) {
         Asked::Serve => run(async {
@@ -106,7 +107,7 @@ async fn test(paths: Vec<PathBuf>) -> i32 {
     let apps = apps::Apps::default();
     let verdict = tokio::select! {
         verdict = replay::run(&tests, &apps, |line| println!("{line}")) => verdict,
-        _ = shutdown_signal() => Verdict::Failed,
+        _ = process::shutdown_signal() => Verdict::Failed,
     };
     apps.stop_all().await;
     verdict as i32
@@ -128,29 +129,12 @@ async fn serve() {
         Ok(service) => {
             tokio::select! {
                 _ = service.waiting() => {}
-                _ = shutdown_signal() => {}
+                _ = process::shutdown_signal() => {}
             }
         }
         Err(e) => eprintln!("egui-headless-mcp: {e}"),
     }
     apps.stop_all().await;
-}
-
-async fn shutdown_signal() {
-    let streams = [
-        SignalKind::terminate(),
-        SignalKind::interrupt(),
-        SignalKind::hangup(),
-    ]
-    .map(signal);
-    let [Ok(mut term), Ok(mut int), Ok(mut hup)] = streams else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
-        _ = hup.recv() => {}
-    }
 }
 
 #[cfg(test)]

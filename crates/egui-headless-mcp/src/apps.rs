@@ -1,6 +1,5 @@
 //! The apps this server started or attached to: their processes, logs, and connections.
 
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,12 +9,15 @@ use std::time::{Duration, Instant};
 use egui_headless::protocol::{ErrorKind, Ready, Reply, Request, Surface};
 
 use crate::client::{CallError, Conn, check_ready, reply_wait};
-use crate::launch::{Launch, Spec, lock, pid_alive};
+use crate::launch::{Launch, Spec, lock};
 use crate::logs;
 use crate::outcome::{Fail, kind_name, reply_fail};
+use crate::process::{self, STOP_GRACE, pid_alive};
 
 const POLL: Duration = Duration::from_millis(25);
-const TERM_GRACE: Duration = Duration::from_secs(1);
+/// How long killed apps have to be gone. Windows gives a server whose console closes 5 s, so
+/// this and the longest grace fit in that.
+const KILL_WAIT: Duration = Duration::from_secs(1);
 /// How long an app that closed its connection has to show its exit.
 const EXIT_GRACE: Duration = Duration::from_millis(500);
 const TAIL_LINES: usize = 20;
@@ -131,14 +133,8 @@ impl App {
         if self.stopped.load(Ordering::Relaxed) {
             return "stopped".into();
         }
-        let Some(exit) = self.exit_status() else {
-            return "gone".into();
-        };
-        match (exit.code(), exit.signal()) {
-            (Some(code), _) => format!("exit code {code}"),
-            (None, Some(signal)) => format!("signal {signal}"),
-            (None, None) => "gone".into(),
-        }
+        self.exit_status()
+            .map_or_else(|| "gone".into(), process::exit_note)
     }
 
     fn exit_status(&self) -> Option<ExitStatus> {
@@ -353,7 +349,7 @@ fn spawn(name: String, spec: Spec) -> Result<App, Fail> {
     Ok(App::new(name, Some(launch), ready_file, Link::Waiting))
 }
 
-/// Ends launched apps: TERM to each group, a short grace, then KILL to what is left.
+/// Ends launched apps: a word to each to end, a short grace, then a kill for what is left.
 async fn terminate(apps: &[&App]) {
     let running: Vec<&Launch> = apps
         .iter()
@@ -366,16 +362,16 @@ async fn terminate(apps: &[&App]) {
     for launch in &running {
         launch.end();
     }
-    await_exit(&running).await;
+    await_exit(&running, STOP_GRACE).await;
     for launch in running.iter().filter(|l| !l.is_done()) {
         launch.kill();
     }
-    await_exit(&running).await;
+    await_exit(&running, KILL_WAIT).await;
 }
 
-/// Polls until every launch's whole group has exited or the grace runs out.
-async fn await_exit(launches: &[&Launch]) {
-    let deadline = Instant::now() + TERM_GRACE;
+/// Polls until every launch and all it started have exited or `limit` passes.
+async fn await_exit(launches: &[&Launch], limit: Duration) {
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline && !launches.iter().all(|l| l.is_done()) {
         tokio::time::sleep(POLL).await;
     }
@@ -529,8 +525,10 @@ impl Apps {
         };
         terminate(&[&app]).await;
         Ok(format!(
-            "stopped {} (process group {})",
-            app.name, launch.pgid
+            "stopped {} ({} {})",
+            app.name,
+            process::TREE,
+            launch.tree.id()
         ))
     }
 
