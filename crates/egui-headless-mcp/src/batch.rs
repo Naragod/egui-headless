@@ -80,7 +80,11 @@ pub fn batch_read(batch: &BatchArgs) -> Option<Request> {
     }
 }
 
-fn step_request(step: Step, observe: ObserveArg, max_ms: Option<u64>) -> Result<Request, ArgError> {
+pub fn step_request(
+    step: Step,
+    observe: ObserveArg,
+    max_ms: Option<u64>,
+) -> Result<Request, ArgError> {
     if let Some(name) = ["app", "observe"]
         .iter()
         .find(|n| step.args.contains_key(**n))
@@ -105,13 +109,13 @@ fn step_request(step: Step, observe: ObserveArg, max_ms: Option<u64>) -> Result<
         "ui_drop_files" => parse_step::<DropFilesArgs>(step, observe, max_ms),
         "ui_set_clipboard" => parse_step::<SetClipboardArgs>(step, observe, max_ms),
         other => Err(ArgError(format!(
-            "{other} cannot run in a batch; use an act tool like ui_click"
+            "{other} cannot be a step; use an act tool like ui_click"
         ))),
     }
 }
 
 /// One step as tool `T`, with the batch's observe and its max_ms unless the step names one.
-fn parse_step<T: ToRequest + serde::de::DeserializeOwned + JsonSchema + 'static>(
+pub fn parse_step<T: ToRequest + serde::de::DeserializeOwned + JsonSchema + 'static>(
     step: Step,
     observe: ObserveArg,
     max_ms: Option<u64>,
