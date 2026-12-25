@@ -1,0 +1,10 @@
+{
+  "app": { "command": "cargo", "args": ["run", "-p", "egui-headless", "--example", "demo"] },
+  "screens": ["mac", "windows-125"],
+  "steps": [
+    { "tool": "ui_type_text", "name": "New task", "text": "Feed the cat" },
+    { "tool": "ui_click", "name": "Add" },
+    { "tool": "ui_wait_for", "text": "Feed the cat", "role": "label" }
+  ],
+  "allow": ["LOW_CONTRAST v0.1", "UNLABELLED checkbox"]
+}

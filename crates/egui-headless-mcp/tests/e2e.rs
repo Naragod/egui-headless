@@ -1789,3 +1789,94 @@ fn measures_reply_sizes() {
         median(swaps.clone())
     );
 }
+
+// ---- saved tests ----
+
+/// Runs `egui-headless-mcp test` on `file`: its exit code, and all it printed.
+fn run_saved(file: &std::path::Path) -> (Option<i32>, String) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_egui-headless-mcp"))
+        .arg("test")
+        .arg(file)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run");
+    let said = [ran.stdout, ran.stderr].concat();
+    (
+        ran.status.code(),
+        String::from_utf8_lossy(&said).into_owned(),
+    )
+}
+
+/// Writes a saved test, `demo.json` with `change` made to it, into `dir`.
+fn saved_demo(dir: &std::path::Path, change: impl FnOnce(&mut Value)) -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/saved");
+    let text = std::fs::read_to_string(folder.join("demo.json")).expect("read");
+    let mut test: Value = serde_json::from_str(&text).expect("json");
+    test["app"]["cwd"] = json!(folder.display().to_string());
+    change(&mut test);
+    let file = dir.join("changed.json");
+    std::fs::write(&file, test.to_string()).expect("write");
+    file
+}
+
+#[test]
+fn a_wrong_saved_test_exits_with_2_and_says_why() {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = saved_demo(dir.path(), |test| test["screens"] = json!(["watch"]));
+    let (code, said) = run_saved(&file);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(
+        said.contains("changed.json: ") && said.contains("watch"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_saved_test_whose_app_never_starts_fails_with_its_last_words() {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = saved_demo(dir.path(), |test| {
+        let app = fake(json!({"FAKE_EXIT": "1"}));
+        test["app"] = json!({"command": app["command"], "args": app["args"], "env": app["env"]});
+        test["screens"] = json!(["mac"]);
+    });
+    let (code, said) = run_saved(&file);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("FAIL  mac: ") && said.contains("could not compile"),
+        "{said}"
+    );
+}
+
+/// The file in this folder passes. On a phone the demo's Add button lies past the right edge,
+/// where no finger reaches it, and with no `allow` its known faults fail it.
+#[test]
+#[ignore = "needs the demo app and a GPU adapter"]
+fn a_saved_test_runs_the_demo_app_on_its_screens() {
+    let saved = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/saved");
+    let (code, said) = run_saved(&saved);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("ok    mac\n") && said.contains("ok    windows-125\n"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("1 test, 2 screens: 0 failed, 0 faults\n"),
+        "{said}"
+    );
+
+    let dir = tempfile::tempdir().expect("dir");
+    let phone = saved_demo(dir.path(), |test| test["screens"] = json!(["phone"]));
+    let (code, said) = run_saved(&phone);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains(r#"FAIL  phone: step 2 ui_click "Add""#),
+        "{said}"
+    );
+    let strict = saved_demo(dir.path(), |test| {
+        test["screens"] = json!(["mac"]);
+        test["allow"] = json!([]);
+    });
+    let (code, said) = run_saved(&strict);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("error LOW_CONTRAST \"v0.1"), "{said}");
+}
